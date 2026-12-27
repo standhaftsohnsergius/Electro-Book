@@ -1,0 +1,31 @@
+{
+  "name": "Electro-Book — Справочник по электрике и конструктор щитов",
+  "short_name": "Electro-Book",
+  "description": "Интерактивный справочник по электрике, проводке, заземлению и сборке DIN-щитов с аудитом по ПУЭ, калькуляторами и диагностом.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f2ea",
+  "theme_color": "#1e2d3d",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

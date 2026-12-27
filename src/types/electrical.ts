@@ -1,0 +1,109 @@
+export type AppTab = 'guide' | 'builder' | 'calculators' | 'smarthome' | 'diagnostics';
+
+export type PhaseKind = 'L1' | 'L2' | 'L3' | '3P' | 'N';
+
+export type EarthingSystem = 'TN-C-S' | 'TT';
+
+export type ModuleKind =
+  | 'load_switch'      // Вводной рубильник (ВН)
+  | 'mcb'              // Автоматический выключатель (АВ)
+  | 'rcd'              // УЗО (ВДТ)
+  | 'rcbo'             // Дифавтомат (АВДТ)
+  | 'voltage_relay'    // Реле напряжения (РН)
+  | 'meter'            // Счётчик / ВАР / энергомонитор
+  | 'spd'              // УЗИП / ОПН
+  | 'contactor'        // Контактор / промежуточное реле
+  | 'smart_relay'      // Умное / импульсное реле / контроллер
+  | 'cross_module'     // Кросс-модуль / распредблок
+  | 'terminals';       // Клеммный блок на DIN-рейку
+
+export type TripCurve = 'B' | 'C' | 'D';
+export type RcdType = 'A' | 'AC' | 'A-S' | 'AC-S' | 'F';
+export type RcdMechanism = 'electromechanical' | 'electronic';
+
+export interface DinModule {
+  id: string;
+  kind: ModuleKind;
+  railIndex: number;
+  label: string;
+  phase: PhaseKind;
+  poles: 1 | 2 | 3 | 4;
+  modules: number; // Width in DIN modules (1M = 18mm)
+  ratedCurrent: number; // Amps
+  curve?: TripCurve;
+  rcdType?: RcdType;
+  rcdLeakageMa?: 10 | 30 | 100 | 300;
+  rcdMechanism?: RcdMechanism;
+  cableSection?: number; // mm² (0 = internal/none)
+  powerKw?: number; // Connected installed power
+  demandFactor?: number; // Кс (0.1 - 1.0)
+  parentRcdId?: string; // Which RCD protects this MCB
+  isWetZone?: boolean;
+  isNonDisconnectable?: boolean; // Неотключаемая линия
+  isLowVoltageOrSecurity?: boolean; // Слаботочка / ОПС (допускается без общего УЗО)
+  isAutomationSupply?: boolean; // Питание автоматики / катушек
+  enabled?: boolean; // Visual toggle simulation ON/OFF
+  note?: string;
+}
+
+export interface ShieldConfig {
+  id: string;
+  name: string;
+  description: string;
+  phases: 1 | 3;
+  earthing: EarthingSystem;
+  incomerRating: number; // Номинал вводного автомата (на столбе/в этажном щите), А
+  incomerCurve: TripCurve;
+  railCount: number;
+  modulesPerRail: 12 | 18 | 24;
+  modules: DinModule[];
+}
+
+export type AuditSeverity = 'error' | 'warning' | 'pass';
+
+export interface AuditFinding {
+  id: string;
+  severity: AuditSeverity;
+  title: string;
+  detail: string;
+  moduleId?: string;
+  ruleRef?: string;
+}
+
+export interface PhaseLoadStats {
+  phase: 'L1' | 'L2' | 'L3';
+  installedKw: number;
+  demandKw: number;
+  currentA: number;
+  loadPct: number;
+  lineCount: number;
+}
+
+export interface ShieldAnalysis {
+  usedModules: number;
+  totalSlots: number;
+  freeSlots: number;
+  reservePct: number;
+  recommendedBoxModules: number;
+  railUsage: number[];
+  phaseStats: PhaseLoadStats[];
+  totalInstalledKw: number;
+  totalDemandKw: number;
+  maxPhaseImbalancePct: number;
+  findings: AuditFinding[];
+  errorCount: number;
+  warningCount: number;
+  passCount: number;
+  recommendedInternalWireMm2: number;
+}
+
+export interface ManufacturerRec {
+  kind: ModuleKind | 'enclosure' | 'cable' | 'ferrules';
+  categoryTitle: string;
+  keySelectionTips: string[];
+  tiers: {
+    tier: 'Премиум' | 'Надёжный стандарт' | 'Проверенный бюджет';
+    brands: string;
+    note: string;
+  }[];
+}

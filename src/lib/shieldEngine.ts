@@ -1,0 +1,638 @@
+import type {
+  AuditFinding,
+  DinModule,
+  ModuleKind,
+  PhaseLoadStats,
+  ShieldAnalysis,
+  ShieldConfig,
+} from '../types/electrical';
+
+export const MAX_BREAKER_FOR_CABLE_CU: Record<number, number> = {
+  1.5: 10,
+  2.5: 16,
+  4: 25,
+  6: 32,
+  10: 50,
+  16: 63,
+};
+
+export const MODULE_KIND_LABELS: Record<ModuleKind, string> = {
+  load_switch: 'Рубильник (ВН)',
+  mcb: 'Автомат (АВ)',
+  rcd: 'УЗО (ВДТ)',
+  rcbo: 'Дифавтомат (АВДТ)',
+  voltage_relay: 'Реле напряжения (РН)',
+  meter: 'Счётчик / Монитор',
+  spd: 'УЗИП / ОПН',
+  contactor: 'Контактор',
+  smart_relay: 'Умное / имп. реле',
+  cross_module: 'Кросс-модуль',
+  terminals: 'Клеммы DIN',
+};
+
+const STANDARD_ENCLOSURES = [12, 18, 24, 36, 54, 72, 96, 120, 144];
+
+export function getRecommendedInternalWireMm2(incomerRating: number): number {
+  if (incomerRating <= 25) return 6;
+  if (incomerRating <= 32) return 6;
+  if (incomerRating <= 50) return 10;
+  return 16;
+}
+
+export function getRecommendedBoxModules(usedModules: number): number {
+  const withReserve = Math.ceil(usedModules * 1.28);
+  return STANDARD_ENCLOSURES.find((size) => size >= withReserve) ?? Math.ceil(withReserve / 24) * 24;
+}
+
+export function formatModuleCode(mod: DinModule): string {
+  switch (mod.kind) {
+    case 'load_switch':
+      return `ВН ${mod.poles}P ${mod.ratedCurrent}А`;
+    case 'mcb':
+      return `${mod.curve ?? 'B'}${mod.ratedCurrent} ${mod.poles}P`;
+    case 'rcd':
+      return `УЗО ${mod.ratedCurrent}А/${mod.rcdLeakageMa ?? 30}мА ${mod.rcdType ?? 'A'}`;
+    case 'rcbo':
+      return `ДИФ ${mod.curve ?? 'C'}${mod.ratedCurrent}/${mod.rcdLeakageMa ?? 30}мА ${mod.rcdType ?? 'A'}`;
+    case 'voltage_relay':
+      return `РН ${mod.ratedCurrent}А`;
+    case 'meter':
+      return mod.poles >= 3 ? 'СЧ/ЭМ 3Ф' : 'ВАР/ЭМ 1Ф';
+    case 'spd':
+      return `УЗИП ${mod.poles}P`;
+    case 'contactor':
+      return `КМ ${mod.ratedCurrent}А ${mod.poles}P`;
+    case 'smart_relay':
+      return `SMART ${mod.ratedCurrent}А`;
+    case 'cross_module':
+      return `КРОСС ${mod.poles}×7`;
+    case 'terminals':
+      return `КЛЕММЫ ${mod.modules}M`;
+  }
+}
+
+export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
+  const findings: AuditFinding[] = [];
+  const railUsage = Array.from({ length: shield.railCount }, () => 0);
+
+  for (const mod of shield.modules) {
+    if (mod.railIndex >= 0 && mod.railIndex < railUsage.length) {
+      railUsage[mod.railIndex] += mod.modules;
+    }
+  }
+
+  const usedModules = shield.modules.reduce((acc, m) => acc + m.modules, 0);
+  const totalSlots = shield.railCount * shield.modulesPerRail;
+  const freeSlots = Math.max(0, totalSlots - usedModules);
+  const reservePct = totalSlots > 0 ? Math.round((freeSlots / totalSlots) * 100) : 0;
+  const recommendedBoxModules = getRecommendedBoxModules(usedModules);
+
+  // 1. Rail overflow check
+  railUsage.forEach((used, idx) => {
+    if (used > shield.modulesPerRail) {
+      findings.push({
+        id: `rail-overflow-${idx}`,
+        severity: 'error',
+        title: `Переполнение DIN-рейки №${idx + 1}`,
+        detail: `Занято ${used} мод. из ${shield.modulesPerRail} доступных. Перенесите часть аппаратов на другую рейку или увеличьте ширину ряда.`,
+        ruleRef: 'Компоновка щита',
+      });
+    }
+  });
+
+  // 2. Load switch check
+  const loadSwitches = shield.modules.filter((m) => m.kind === 'load_switch');
+  const incomerBreakers = shield.modules.filter(
+    (m) => m.kind === 'mcb' && (m.poles === 3 || m.poles === 4 || (shield.phases === 1 && m.poles === 2)) && m.ratedCurrent >= shield.incomerRating,
+  );
+
+  if (loadSwitches.length === 0 && incomerBreakers.length === 0) {
+    findings.push({
+      id: 'no-load-switch',
+      severity: 'warning',
+      title: 'Нет вводного рубильника (выключателя нагрузки)',
+      detail: 'Рекомендуется поставить вводной рубильник (номиналом ≥ вводного автомата), чтобы быстро обесточивать весь щит в одной интуитивно заметной точке.',
+      ruleRef: 'Практика сборки',
+    });
+  } else {
+    const mainSwitch = loadSwitches[0];
+    if (mainSwitch && mainSwitch.ratedCurrent < shield.incomerRating) {
+      findings.push({
+        id: `switch-underrated-${mainSwitch.id}`,
+        severity: 'error',
+        title: `Рубильник «${mainSwitch.label}» слабее вводного автомата`,
+        detail: `Номинал рубильника ${mainSwitch.ratedCurrent} А меньше вводного автомата ${shield.incomerRating} А — контакты могут перегреваться. Возьмите рубильник ≥ ${Math.max(40, shield.incomerRating)} А (оптимально 63 А).`,
+        moduleId: mainSwitch.id,
+        ruleRef: 'ПУЭ 3.1',
+      });
+    }
+    if (shield.earthing === 'TT' && mainSwitch) {
+      const needsNeutralBreak = (shield.phases === 3 && mainSwitch.poles < 4) || (shield.phases === 1 && mainSwitch.poles < 2);
+      if (needsNeutralBreak) {
+        findings.push({
+          id: `tt-neutral-break-${mainSwitch.id}`,
+          severity: 'error',
+          title: 'В системе TT вводной рубильник должен разрывать ноль',
+          detail: `Сейчас выбран ${mainSwitch.poles}P рубильник. В схеме TT рабочий ноль N нужно отключать вместе с фазами (4P для 3Ф или 2P для 1Ф).`,
+          moduleId: mainSwitch.id,
+          ruleRef: 'ПУЭ 1.7.145 / TT',
+        });
+      }
+    }
+  }
+
+  // 3. Voltage relays check
+  const voltageRelays = shield.modules.filter((m) => m.kind === 'voltage_relay');
+  const isMeteringPoleOnly = shield.modules.some((m) => m.kind === 'meter' && m.label.toLowerCase().includes('счётчик')) && shield.modules.length <= 6;
+
+  if (voltageRelays.length === 0 && !isMeteringPoleOnly) {
+    findings.push({
+      id: 'no-voltage-relay',
+      severity: 'warning',
+      title: 'Нет реле напряжения (защиты от обрыва нуля)',
+      detail: 'В жилых щитах реле напряжения (например, РН-263Т или УЗМ-51М) обязательно для защиты бытовой техники от перенапряжений и обрыва нейтрали.',
+      ruleRef: 'Защита техники',
+    });
+  } else if (shield.phases === 3 && voltageRelays.length === 1 && voltageRelays[0].poles >= 3) {
+    findings.push({
+      id: `single-3p-vr-${voltageRelays[0].id}`,
+      severity: 'warning',
+      title: 'Одно 3-фазное реле напряжения отключит сразу весь дом',
+      detail: 'Для дома с однофазными потребителями лучше поставить 3 отдельных однофазных РН (на L1, L2, L3): при аварии одной фазы две другие продолжат работать.',
+      moduleId: voltageRelays[0].id,
+      ruleRef: 'Отказоустойчивость',
+    });
+  } else if (voltageRelays.length > 0) {
+    const underratedVr = voltageRelays.find((vr) => vr.ratedCurrent < shield.incomerRating);
+    if (underratedVr) {
+      findings.push({
+        id: `vr-underrated-${underratedVr.id}`,
+        severity: 'error',
+        title: `Реле напряжения «${underratedVr.label}» меньше вводного тока`,
+        detail: `Номинал контактов реле (${underratedVr.ratedCurrent} А) меньше вводного автомата (${shield.incomerRating} А). Используйте РН на 63 А или коммутацию через контактор.`,
+        moduleId: underratedVr.id,
+        ruleRef: 'Номиналы',
+      });
+    } else {
+      findings.push({
+        id: 'vr-ok',
+        severity: 'pass',
+        title: 'Защита от перенапряжений установлена корректно',
+        detail: shield.phases === 3 && voltageRelays.length >= 3
+          ? 'Установлены раздельные однофазные реле напряжения по фазам — авария на одной фазе не погасит весь дом.'
+          : 'Техника защищена от обрыва нуля и скачков напряжения.',
+      });
+    }
+  }
+
+  // 4. Cable vs Breaker check
+  const outgoingLines = shield.modules.filter((m) => m.kind === 'mcb' || m.kind === 'rcbo');
+  let cableErrors = 0;
+
+  for (const mod of outgoingLines) {
+    if (mod.cableSection && mod.cableSection > 0) {
+      const maxA = MAX_BREAKER_FOR_CABLE_CU[mod.cableSection];
+      if (maxA && mod.ratedCurrent > maxA) {
+        cableErrors++;
+        findings.push({
+          id: `cable-over-${mod.id}`,
+          severity: 'error',
+          title: `Кабель ${mod.cableSection} мм² не защищён автоматом ${mod.ratedCurrent} А («${mod.label}»)`,
+          detail: `Для медного кабеля ${mod.cableSection} мм² максимальный допустимый номинал автомата — ${maxA} А! Иначе при перегрузке изоляция расплавится раньше, чем отключится автомат.`,
+          moduleId: mod.id,
+          ruleRef: 'ПУЭ табл. 1.3.4 / ГОСТ',
+        });
+      }
+    }
+  }
+
+  if (outgoingLines.length > 0 && cableErrors === 0) {
+    findings.push({
+      id: 'cables-ok',
+      severity: 'pass',
+      title: 'Все кабели соответствуют номиналам автоматов',
+      detail: 'Связка «сечение меди → номинал автомата» выдержана без риска перегрева кабельных линий.',
+    });
+  }
+
+  // 5. RCD audit: protection by rating, phase mismatch, count of lines, type A vs AC, electronic
+  const rcds = shield.modules.filter((m) => m.kind === 'rcd');
+  const rcbos = shield.modules.filter((m) => m.kind === 'rcbo');
+  const rcdMap = new Map(rcds.map((r) => [r.id, r]));
+
+  for (const rcd of rcds) {
+    const children = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id);
+    const sumChildrenA = children.reduce((acc, c) => acc + c.ratedCurrent, 0);
+    const isSelectiveUpstream = (rcd.rcdLeakageMa ?? 30) >= 100;
+
+    // Rule 1: Protection by upstream incomer OR sum of downstream MCBs
+    const protectedByIncomer = shield.incomerRating <= rcd.ratedCurrent;
+    const protectedByDownstream = children.length > 0 && sumChildrenA <= rcd.ratedCurrent;
+
+    if (!protectedByIncomer && !protectedByDownstream && !isSelectiveUpstream) {
+      findings.push({
+        id: `rcd-unprotected-${rcd.id}`,
+        severity: 'error',
+        title: `УЗО «${rcd.label}» (${rcd.ratedCurrent} А) не защищено от сверхтока!`,
+        detail: `Вводной автомат (${shield.incomerRating} А) больше номинала УЗО (${rcd.ratedCurrent} А), а сумма нижестоящих автоматов (${sumChildrenA} А) также превышает ${rcd.ratedCurrent} А. Поставьте УЗО на ${Math.max(shield.incomerRating, 40)} А (или 63 А) либо разгрузите группу.`,
+        moduleId: rcd.id,
+        ruleRef: 'Правило УЗО №1',
+      });
+    } else if (isSelectiveUpstream && shield.incomerRating > rcd.ratedCurrent) {
+      findings.push({
+        id: `rcd-selective-underrated-${rcd.id}`,
+        severity: 'error',
+        title: `Вводное УЗО «${rcd.label}» (${rcd.ratedCurrent} А) слабее вводного автомата (${shield.incomerRating} А)`,
+        detail: `Противопожарное УЗО на вводе должно иметь номинальный ток ≥ вводного автомата (${shield.incomerRating} А), обычно 40 А или 63 А.`,
+        moduleId: rcd.id,
+        ruleRef: 'ПУЭ 7.1.75',
+      });
+    }
+
+    // Rule 2: Phase mismatch between 2P RCD and its MCBs
+    if (rcd.poles === 2 && rcd.phase !== '3P') {
+      for (const child of children) {
+        if (child.phase !== rcd.phase) {
+          findings.push({
+            id: `rcd-phase-mismatch-${child.id}`,
+            severity: 'error',
+            title: `Смешивание фаз/нулей у «${child.label}» (${child.phase}) под УЗО «${rcd.label}» (${rcd.phase})`,
+            detail: 'Фаза автомата и фаза его УЗО не совпадают! Если взять фазу и ноль от разных фаз/УЗО, дифзащита будет мгновенно срабатывать.',
+            moduleId: child.id,
+            ruleRef: 'Правило УЗО №2',
+          });
+        }
+      }
+    }
+
+    // Natural leakage accumulation
+    if ((rcd.rcdLeakageMa ?? 30) === 10 && children.length > 2) {
+      findings.push({
+        id: `rcd10-many-${rcd.id}`,
+        severity: 'warning',
+        title: `Слишком много линий (${children.length}) под чувствительным УЗО 10 мА «${rcd.label}»`,
+        detail: 'УЗО 10 мА рассчитано на 1–2 выделенные влажные линии (санузел, бойлер). При большом числе кабелей накопятся естественные утечки и начнутся ложные сработки.',
+        moduleId: rcd.id,
+        ruleRef: 'ПУЭ 7.1.83',
+      });
+    } else if ((rcd.rcdLeakageMa ?? 30) === 30 && children.length > 6) {
+      findings.push({
+        id: `rcd30-many-${rcd.id}`,
+        severity: 'warning',
+        title: `Под УЗО «${rcd.label}» подключено ${children.length} линий`,
+        detail: 'Рекомендуется вешать не более 5–6 линий под одно групповое УЗО 30 мА, чтобы минимизировать ложные срабатывания и сузить зону отключения при аварии.',
+        moduleId: rcd.id,
+        ruleRef: 'Практика сборки',
+      });
+    }
+
+    // Type AC vs A
+    if ((rcd.rcdType === 'AC' || rcd.rcdType === 'AC-S') && (rcd.rcdLeakageMa ?? 30) <= 30) {
+      findings.push({
+        id: `rcd-ac-${rcd.id}`,
+        severity: 'warning',
+        title: `УЗО «${rcd.label}» типа AC — лучше тип A`,
+        detail: 'Современные LED-лампы, стиральные машины, ПК и зарядки имеют импульсные БП. УЗО типа A (электромеханика) надёжно ловит и пульсирующие утечки.',
+        moduleId: rcd.id,
+        ruleRef: 'Современный стандарт',
+      });
+    }
+
+    // Electronic RCD risk
+    if (rcd.rcdMechanism === 'electronic') {
+      findings.push({
+        id: `rcd-elec-${rcd.id}`,
+        severity: voltageRelays.length === 0 ? 'error' : 'warning',
+        title: `Электронное УЗО «${rcd.label}» зависит от напряжения сети`,
+        detail: 'При обрыве нуля электронное УЗО теряет питание и перестаёт защищать человека. В домашний щит рекомендуется ставить электромеханическое УЗО.',
+        moduleId: rcd.id,
+        ruleRef: 'Надёжность дифзащиты',
+      });
+    }
+  }
+
+  // Check RCBOs for type AC / electronic
+  for (const rcbo of rcbos) {
+    if (rcbo.rcdMechanism === 'electronic' && voltageRelays.length === 0) {
+      findings.push({
+        id: `rcbo-elec-${rcbo.id}`,
+        severity: 'warning',
+        title: `Электронный дифавтомат «${rcbo.label}» без реле напряжения`,
+        detail: 'Электронный АВДТ чувствителен к обрыву нуля — защитите ввод реле напряжения или используйте электромеханический АВДТ.',
+        moduleId: rcbo.id,
+      });
+    }
+  }
+
+  // 6. Unprotected outgoing MCBs & Wet zone check
+  const mcbs = shield.modules.filter((m) => m.kind === 'mcb');
+  for (const mcb of mcbs) {
+    // Skip main incomer breaker in pole shield
+    if (isMeteringPoleOnly && mcb.poles >= 3) continue;
+    const parentRcd = mcb.parentRcdId ? rcdMap.get(mcb.parentRcdId) : undefined;
+    if (!parentRcd) {
+      if (mcb.isLowVoltageOrSecurity || mcb.isAutomationSupply) {
+        continue;
+      }
+      findings.push({
+        id: `mcb-no-rcd-${mcb.id}`,
+        severity: mcb.isWetZone ? 'error' : 'warning',
+        title: `Линия «${mcb.label}» без дифзащиты (УЗО)`,
+        detail: mcb.isWetZone
+          ? 'Влажная зона (ванная, бойлер, улица) ОБЯЗАТЕЛЬНО должна быть защищена УЗО ≤30 мА (оптимально 10 мА)!'
+          : 'Привяжите автомат к групповому УЗО 30 мА в инспекторе или замените на дифавтомат (исключение допустимо только для слаботочки/ОПС и цепей автоматики).',
+        moduleId: mcb.id,
+        ruleRef: 'ПУЭ 7.1.71',
+      });
+    } else if (mcb.isWetZone && (parentRcd.rcdLeakageMa ?? 30) > 30) {
+      findings.push({
+        id: `wet-high-rcd-${mcb.id}`,
+        severity: 'error',
+        title: `Влажная линия «${mcb.label}» защищена только противопожарным УЗО (>30 мА)`,
+        detail: 'Для защиты людей требуется УЗО не более 30 мА (а для санузлов и мокрых зон рекомендуется 10 мА).',
+        moduleId: mcb.id,
+        ruleRef: 'ПУЭ 7.1.82',
+      });
+    }
+  }
+
+  // 7. TT two-stage RCD check
+  if (shield.earthing === 'TT' && !isMeteringPoleOnly) {
+    const hasSelective = rcds.some((r) => (r.rcdLeakageMa ?? 30) >= 100 && (r.rcdType === 'A-S' || r.rcdType === 'AC-S'));
+    const has30or10 = rcds.some((r) => (r.rcdLeakageMa ?? 30) <= 30) || rcbos.length > 0;
+    if (!hasSelective || !has30or10) {
+      findings.push({
+        id: 'tt-two-stage',
+        severity: 'error',
+        title: 'В схеме заземления TT обязательна двухступенчатая дифзащита',
+        detail: 'При TT ток замыкания на землю слишком мал для автомата. Обязательно наличие вводного селективного УЗО 100/300 мА (S) (в ЩУ на столбе или на вводе) И групповых УЗО/дифов 30/10 мА.',
+        ruleRef: 'ПУЭ 1.7.59 / TT',
+      });
+    } else {
+      findings.push({
+        id: 'tt-ok',
+        severity: 'pass',
+        title: 'Требование 2-ступенчатой дифзащиты для TT выполнено',
+        detail: 'В схеме присутствуют селективное вводное УЗО и групповая дифзащита ≤30 мА.',
+      });
+    }
+  }
+
+  // 8. SPD safety note
+  const spds = shield.modules.filter((m) => m.kind === 'spd');
+  if (spds.length > 0) {
+    findings.push({
+      id: 'spd-reminder',
+      severity: 'warning',
+      title: 'Установлен УЗИП / ОПН — проверьте защиту и контур',
+      detail: 'Перед УЗИП обязательны плавкие предохранители gG по паспорту (если ввод >25–63 А по инструкции), качественный контур заземления и короткие провода подключения (≤0,5 м).',
+      moduleId: spds[0].id,
+      ruleRef: 'ГОСТ Р 50571.5.53',
+    });
+  }
+
+  // 9. Automation control protection
+  const hasAutomation = shield.modules.some((m) => m.kind === 'contactor' || m.kind === 'smart_relay');
+  const hasAutomationBreaker = shield.modules.some(
+    (m) => m.kind === 'mcb' && (m.isAutomationSupply || m.ratedCurrent <= 6),
+  );
+  if (hasAutomation && !hasAutomationBreaker) {
+    findings.push({
+      id: 'no-auto-breaker',
+      severity: 'warning',
+      title: 'Нет отдельной защиты цепей автоматики и катушек контакторов',
+      detail: 'Поставьте отдельный автомат B2–B6 (или клеммы с предохранителями) на питание контроллеров, умных реле, кнопок и катушек контакторов.',
+      ruleRef: 'Узел №5 и №9',
+    });
+  }
+
+  // 10. Reserve space check
+  if (reservePct < 20 && totalSlots > 0) {
+    findings.push({
+      id: 'low-reserve',
+      severity: 'warning',
+      title: `Малый резерв свободного места (${reservePct}%)`,
+      detail: `Занято ${usedModules} из ${totalSlots} мод. Рекомендуемый запас — не менее 20–30% для удобной укладки жгутов, маркировки и будущих расширений. Оптимальный корпус: ${recommendedBoxModules} мод.`,
+      ruleRef: 'Узел №14',
+    });
+  } else if (usedModules > 0) {
+    findings.push({
+      id: 'reserve-ok',
+      severity: 'pass',
+      title: `Хороший запас места в корпусе (${reservePct}%)`,
+      detail: `Свободно ${freeSlots} мод. из ${totalSlots} — хватит и для аккуратных жгутов, и для будущего расширения.`,
+    });
+  }
+
+  // 11. 3x25A selectivity note
+  if (shield.phases === 3 && shield.incomerRating === 25 && outgoingLines.length > 2) {
+    findings.push({
+      id: 'selectivity-25a',
+      severity: 'warning',
+      title: 'Напоминание про селективность на 3×25 А (15 кВт)',
+      detail: 'При жёстком КЗ на отходящей линии вводной C25 на столбе может отключаться вместе с групповым B16/C16. По утечкам селективность решается УЗО типа S (100/300 мА) на столбе.',
+      ruleRef: 'Селективность',
+    });
+  }
+
+  // 12. Phase Load Balancing Calculation
+  const phaseBuckets: Record<'L1' | 'L2' | 'L3', { installedKw: number; demandKw: number; lineCount: number }> = {
+    L1: { installedKw: 0, demandKw: 0, lineCount: 0 },
+    L2: { installedKw: 0, demandKw: 0, lineCount: 0 },
+    L3: { installedKw: 0, demandKw: 0, lineCount: 0 },
+  };
+
+  for (const mod of outgoingLines) {
+    if (mod.enabled === false) continue;
+    const kw = mod.powerKw ?? 0;
+    if (kw <= 0) continue;
+    const kf = mod.demandFactor ?? 0.65;
+    const effKw = kw * kf;
+
+    if (mod.phase === '3P' && shield.phases === 3) {
+      (['L1', 'L2', 'L3'] as const).forEach((p) => {
+        phaseBuckets[p].installedKw += kw / 3;
+        phaseBuckets[p].demandKw += effKw / 3;
+        phaseBuckets[p].lineCount += 1;
+      });
+    } else {
+      const targetPhase: 'L1' | 'L2' | 'L3' =
+        shield.phases === 1 ? 'L1' : mod.phase === 'L2' || mod.phase === 'L3' ? mod.phase : 'L1';
+      phaseBuckets[targetPhase].installedKw += kw;
+      phaseBuckets[targetPhase].demandKw += effKw;
+      phaseBuckets[targetPhase].lineCount += 1;
+    }
+  }
+
+  const activePhases: ('L1' | 'L2' | 'L3')[] = shield.phases === 3 ? ['L1', 'L2', 'L3'] : ['L1'];
+  const phaseStats: PhaseLoadStats[] = activePhases.map((phase) => {
+    const b = phaseBuckets[phase];
+    const currentA = (b.demandKw * 1000) / 230;
+    const loadPct = shield.incomerRating > 0 ? Math.round((currentA / shield.incomerRating) * 100) : 0;
+    return {
+      phase,
+      installedKw: Number(b.installedKw.toFixed(2)),
+      demandKw: Number(b.demandKw.toFixed(2)),
+      currentA: Number(currentA.toFixed(1)),
+      loadPct,
+      lineCount: b.lineCount,
+    };
+  });
+
+  const totalInstalledKw = Number(phaseStats.reduce((a, p) => a + p.installedKw, 0).toFixed(2));
+  const totalDemandKw = Number(phaseStats.reduce((a, p) => a + p.demandKw, 0).toFixed(2));
+
+  let maxPhaseImbalancePct = 0;
+  if (shield.phases === 3) {
+    const currents = phaseStats.map((p) => p.currentA);
+    const maxI = Math.max(...currents);
+    const minI = Math.min(...currents);
+    if (maxI > 0.5) {
+      maxPhaseImbalancePct = Math.round(((maxI - minI) / maxI) * 100);
+      if (maxPhaseImbalancePct > 30) {
+        findings.push({
+          id: 'phase-imbalance',
+          severity: 'warning',
+          title: `Перекос нагрузки по фазам: ${maxPhaseImbalancePct}%`,
+          detail: 'Распределите мощные однофазные линии (кухня, духовка, стиральная машина, бойлер) равномернее между L1, L2 и L3, чтобы не выбивало вводной автомат.',
+          ruleRef: 'Балансировка 3Ф',
+        });
+      } else {
+        findings.push({
+          id: 'phase-balance-ok',
+          severity: 'pass',
+          title: `Фазы хорошо сбалансированы (разброс ${maxPhaseImbalancePct}%)`,
+          detail: 'Расчётная нагрузка распределена ровно по фазам L1, L2 и L3.',
+        });
+      }
+    }
+  }
+
+  for (const ps of phaseStats) {
+    if (ps.loadPct > 100) {
+      findings.push({
+        id: `phase-overload-${ps.phase}`,
+        severity: 'error',
+        title: `Перегрузка фазы ${ps.phase}: ${ps.currentA} А при вводе ${shield.incomerRating} А`,
+        detail: `Расчётный ток (${ps.loadPct}% от номинала вводного автомата) превышает лимит. Перекиньте часть нагрузок или поставьте реле приоритета.`,
+        ruleRef: 'Мощность ввода',
+      });
+    }
+  }
+
+  const errorCount = findings.filter((f) => f.severity === 'error').length;
+  const warningCount = findings.filter((f) => f.severity === 'warning').length;
+  const passCount = findings.filter((f) => f.severity === 'pass').length;
+
+  return {
+    usedModules,
+    totalSlots,
+    freeSlots,
+    reservePct,
+    recommendedBoxModules,
+    railUsage,
+    phaseStats,
+    totalInstalledKw,
+    totalDemandKw,
+    maxPhaseImbalancePct,
+    findings,
+    errorCount,
+    warningCount,
+    passCount,
+    recommendedInternalWireMm2: getRecommendedInternalWireMm2(shield.incomerRating),
+  };
+}
+
+export interface BomItem {
+  key: string;
+  category: string;
+  spec: string;
+  qty: number;
+  modulesEach: number;
+  note?: string;
+}
+
+export function generateBom(shield: ShieldConfig, analysis: ShieldAnalysis): BomItem[] {
+  const map = new Map<string, BomItem>();
+
+  for (const mod of shield.modules) {
+    const spec = formatModuleCode(mod);
+    const category = MODULE_KIND_LABELS[mod.kind];
+    const key = `${mod.kind}|${spec}|${mod.modules}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      map.set(key, {
+        key,
+        category,
+        spec,
+        qty: 1,
+        modulesEach: mod.modules,
+      });
+    }
+  }
+
+  const items = Array.from(map.values()).sort((a, b) => a.category.localeCompare(b.category, 'ru'));
+
+  // Add consumables & enclosure
+  const wireMm2 = analysis.recommendedInternalWireMm2;
+  const approxWireMeters = Math.max(4, Math.ceil(analysis.usedModules * 0.35));
+  const approxNshvi = Math.max(20, shield.modules.length * 4);
+  const rcdCount = shield.modules.filter((m) => m.kind === 'rcd').length;
+
+  items.push(
+    {
+      key: 'bom-box',
+      category: 'Корпус щита',
+      spec: `Щит на ${analysis.recommendedBoxModules} модулей (${shield.railCount}×${shield.modulesPerRail} или с запасом ≥25%)`,
+      qty: 1,
+      modulesEach: 0,
+      note: 'Рекомендуем с просторным местом за DIN-рейками',
+    },
+    {
+      key: 'bom-wire',
+      category: 'Монтажный провод',
+      spec: `ПуГВ (ПВ-3) ${wireMm2} мм² (цвета: ${shield.phases === 3 ? 'коричн./чёрн./сер.' : 'коричн.'}, синий N, жёлто-зелёный PE)`,
+      qty: approxWireMeters,
+      modulesEach: 0,
+      note: 'м (ориентировочно суммарно)',
+    },
+    {
+      key: 'bom-nshvi',
+      category: 'Наконечники',
+      spec: `НШВИ ${wireMm2}-12 и НШВИ(2) ${wireMm2}-12/14`,
+      qty: approxNshvi,
+      modulesEach: 0,
+      note: 'шт. с запасом',
+    },
+    {
+      key: 'bom-comb',
+      category: 'Соединительные шины',
+      spec: `Гребёнка PIN/FORK 1P (63 А) + изолированные нулевые шины N (минимум ${Math.max(1, rcdCount + 1)} шт.) и шина PE`,
+      qty: 1,
+      modulesEach: 0,
+      note: 'По 1 изолированной шине N на каждое УЗО!',
+    },
+  );
+
+  return items;
+}
+
+export function bomToMarkdown(shield: ShieldConfig, analysis: ShieldAnalysis, bom: BomItem[]): string {
+  const lines = [
+    `# Спецификация щита: ${shield.name}`,
+    '',
+    `- Сеть: **${shield.phases === 3 ? '3 фазы (400/230 В)' : '1 фаза (230 В)'}**`,
+    `- Вводной автомат: **${shield.incomerCurve}${shield.incomerRating}**`,
+    `- Заземление: **${shield.earthing}**`,
+    `- Занято модулей: **${analysis.usedModules} из ${analysis.totalSlots}** (резерв ${analysis.reservePct}%)`,
+    `- Рекомендуемый корпус: **${analysis.recommendedBoxModules} модулей**`,
+    `- Внутрищитовая разводка: **ПуГВ ${analysis.recommendedInternalWireMm2} мм²**`,
+    '',
+    '| Категория | Позиция / Номинал | Кол-во | Примечание |',
+    '|---|---|---:|---|',
+    ...bom.map((item) => `| ${item.category} | ${item.spec} | ${item.qty} | ${item.note ?? ''} |`),
+  ];
+  return lines.join('\n');
+}
