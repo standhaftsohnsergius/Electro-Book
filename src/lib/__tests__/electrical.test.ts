@@ -199,4 +199,159 @@ describe('shieldEngine PUE auditor', () => {
     expect(reminder?.detail).toContain('3+1');
     expect(reminder?.ruleRef).toContain('ГОСТ Р 50571.5.53-2013');
   });
+
+  it('protects home preset router/HA and automation under dedicated non-disconnectable RCD and protects all garage phases', () => {
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const ndRcd = home.modules.find((m) => m.id === 'h-rcd-nd');
+    const netMcb = home.modules.find((m) => m.id === 'h-mcb-net');
+    const autoMcb = home.modules.find((m) => m.id === 'h-mcb-auto');
+    expect(ndRcd?.kind).toBe('rcd');
+    expect(ndRcd?.rcdType).toBe('A');
+    expect(ndRcd?.rcdLeakageMa).toBe(30);
+    expect(ndRcd?.isNonDisconnectable).toBe(true);
+    expect(ndRcd?.note).toContain('АВДТ');
+    expect(netMcb?.parentRcdId).toBe('h-rcd-nd');
+    expect(autoMcb?.parentRcdId).toBe('h-rcd-nd');
+    expect(analyzeShield(home).reservePct).toBeGreaterThanOrEqual(20);
+
+    const garage = SHIELD_PRESETS.find((p) => p.id === 'preset-garage-bath')!;
+    const garageAnalysis = analyzeShield(garage);
+    expect(garageAnalysis.findings.some((f) => f.id === 'vr-partial-phases')).toBe(false);
+    expect(garageAnalysis.findings.some((f) => f.id === 'vr-ok')).toBe(true);
+    expect(garageAnalysis.reservePct).toBeGreaterThanOrEqual(20);
+  });
+
+  it('flags missing RCD on OPS/automation MCBs strictly in TT and warns in TN, checks RCBO AC/electronic/wet zone, and fixes TN 2+0 SPD hint', () => {
+    const ttOps: ShieldConfig = {
+      id: 'tt-ops-test',
+      name: 'TT OPS test',
+      description: '',
+      phases: 1,
+      earthing: 'TT',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        {
+          id: 'ops',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'ОПС',
+          phase: 'L1',
+          poles: 1,
+          modules: 1,
+          ratedCurrent: 6,
+          isLowVoltageOrSecurity: true,
+        },
+        {
+          id: 'auto',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'Катушки',
+          phase: 'L1',
+          poles: 1,
+          modules: 1,
+          ratedCurrent: 6,
+          isAutomationSupply: true,
+        },
+      ],
+    };
+    const ttRes = analyzeShield(ttOps);
+    expect(ttRes.findings.find((f) => f.id === 'mcb-no-rcd-ops')?.severity).toBe('error');
+    expect(ttRes.findings.find((f) => f.id === 'mcb-no-rcd-auto')?.severity).toBe('error');
+
+    const tnMixed: ShieldConfig = {
+      id: 'tn-mixed-test',
+      name: 'TN mixed test',
+      description: '',
+      phases: 1,
+      earthing: 'TN-C-S',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 18,
+      modules: [
+        {
+          id: 'vr',
+          kind: 'voltage_relay',
+          railIndex: 0,
+          label: 'РН',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 63,
+        },
+        {
+          id: 'ops',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'ОПС',
+          phase: 'L1',
+          poles: 1,
+          modules: 1,
+          ratedCurrent: 6,
+          isLowVoltageOrSecurity: true,
+        },
+        {
+          id: 'km',
+          kind: 'contactor',
+          railIndex: 0,
+          label: 'КМ',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 40,
+        },
+        {
+          id: 'rcbo-auto',
+          kind: 'rcbo',
+          railIndex: 0,
+          label: 'Автоматика АВДТ',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 6,
+          curve: 'B',
+          rcdType: 'AC',
+          rcdLeakageMa: 30,
+          rcdMechanism: 'electronic',
+          isAutomationSupply: true,
+        },
+        {
+          id: 'rcbo-wet-high',
+          kind: 'rcbo',
+          railIndex: 0,
+          label: 'Ванная 100 мА',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 16,
+          curve: 'B',
+          rcdType: 'A',
+          rcdLeakageMa: 100,
+          rcdMechanism: 'electromechanical',
+          isWetZone: true,
+        },
+        {
+          id: 'spd-tn',
+          kind: 'spd',
+          railIndex: 0,
+          label: 'УЗИП 1Ф',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 40,
+        },
+      ],
+    };
+    const tnRes = analyzeShield(tnMixed);
+    expect(tnRes.findings.find((f) => f.id === 'mcb-rcd-exception-ops')?.severity).toBe('warning');
+    expect(tnRes.findings.find((f) => f.id === 'rcbo-ac-rcbo-auto')?.severity).toBe('warning');
+    expect(tnRes.findings.find((f) => f.id === 'rcbo-elec-rcbo-auto')?.severity).toBe('warning');
+    expect(tnRes.findings.find((f) => f.id === 'wet-high-rcbo-rcbo-wet-high')?.severity).toBe('error');
+    expect(tnRes.findings.some((f) => f.id === 'no-auto-breaker')).toBe(false);
+    expect(tnRes.findings.find((f) => f.id === 'spd-reminder')?.detail).toContain('2+0');
+    expect(tnRes.findings.find((f) => f.id === 'spd-reminder')?.detail).not.toContain('3+0');
+  });
 });

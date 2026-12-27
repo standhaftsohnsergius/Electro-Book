@@ -427,7 +427,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                   </li>
                   <li>
                     <strong>Схема подключения по системе заземления (ГОСТ Р 50571.5.53-2013 разд. 534):</strong> для{' '}
-                    <strong>TN-C-S / TN-S</strong> применяют схему <strong>4+0</strong> (3Ф) / <strong>3+0</strong>, а для{' '}
+                    <strong>TN-C-S / TN-S</strong> применяют схему <strong>4+0</strong> (3Ф) / <strong>2+0</strong> (1Ф) (либо 3+1 / 1+1), а для{' '}
                     <strong>TT</strong> — строго схему <strong>3+1</strong> (3Ф) / <strong>1+1</strong> (через разрядник между N и PE),
                     чтобы ток утечки при старении варистора не попал на ваш локальный контур PE.
                   </li>

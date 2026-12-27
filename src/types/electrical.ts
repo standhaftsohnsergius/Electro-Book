@@ -47,8 +47,8 @@ export interface DinModule {
   parentRcdId?: string; // Which RCD protects this MCB
   isWetZone?: boolean;
   isNonDisconnectable?: boolean; // Неотключаемая линия
-  isLowVoltageOrSecurity?: boolean; // Слаботочка / ОПС (допускается без общего УЗО)
-  isAutomationSupply?: boolean; // Питание автоматики / катушек
+  isLowVoltageOrSecurity?: boolean; // Стационарная ОПС без розеток (только TN, допускается без общего УЗО)
+  isAutomationSupply?: boolean; // Питание автоматики / катушек (рекомендуется под УЗО/АВДТ 30 мА)
   loadPriority?: LoadPriority;
   supplyVoltage?: 230 | 400 | 24 | 12;
   dcOutputVolts?: 12 | 24;

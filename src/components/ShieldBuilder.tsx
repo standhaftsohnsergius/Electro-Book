@@ -1512,28 +1512,28 @@ export function ShieldBuilder() {
                         Неотключаемая линия (мимо мастер-выключателя)
                       </label>
                       {selectedModule.kind === 'mcb' && (
-                        <>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
-                            <input
-                              type="checkbox"
-                              checked={Boolean(selectedModule.isLowVoltageOrSecurity)}
-                              onChange={(e) =>
-                                updateModule(selectedModule.id, { isLowVoltageOrSecurity: e.target.checked })
-                              }
-                            />
-                            Слаботочка / ОПС (допускается без общего УЗО)
-                          </label>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
-                            <input
-                              type="checkbox"
-                              checked={Boolean(selectedModule.isAutomationSupply)}
-                              onChange={(e) =>
-                                updateModule(selectedModule.id, { isAutomationSupply: e.target.checked })
-                              }
-                            />
-                            Питание автоматики и катушек контакторов
-                          </label>
-                        </>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedModule.isLowVoltageOrSecurity)}
+                            onChange={(e) =>
+                              updateModule(selectedModule.id, { isLowVoltageOrSecurity: e.target.checked })
+                            }
+                          />
+                          Стационарная ОПС без розеток (только TN — допускается без общего УЗО)
+                        </label>
+                      )}
+                      {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo') && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedModule.isAutomationSupply)}
+                            onChange={(e) =>
+                              updateModule(selectedModule.id, { isAutomationSupply: e.target.checked })
+                            }
+                          />
+                          Питание автоматики и катушек контакторов
+                        </label>
                       )}
                     </div>
                   )}

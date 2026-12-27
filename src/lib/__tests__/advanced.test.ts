@@ -64,8 +64,9 @@ describe('shieldEngine v2 audit fixes', () => {
     expect(resFail.findings.some((f) => f.id === 'rcd-unprotected-rcd4')).toBe(true);
   });
 
-  it('warns when a 3-phase panel only has a single-phase RN on L1 (e.g. garage preset)', () => {
-    const garage = SHIELD_PRESETS.find((p) => p.id === 'preset-garage-bath')!;
+  it('warns when a 3-phase panel only has a single-phase RN on L1', () => {
+    const garage = JSON.parse(JSON.stringify(SHIELD_PRESETS.find((p) => p.id === 'preset-garage-bath')!)) as ShieldConfig;
+    garage.modules = garage.modules.filter((m) => m.id !== 'g-vr2' && m.id !== 'g-vr3');
     const res = analyzeShield(garage);
     expect(res.errorCount).toBe(0);
     const partial = res.findings.find((f) => f.id === 'vr-partial-phases');

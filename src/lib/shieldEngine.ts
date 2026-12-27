@@ -392,7 +392,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     }
   }
 
-  // Check RCBOs for phase mismatch, type AC / electronic
+  // Check RCBOs for phase mismatch, wet zone leakage, type AC, and electronic mechanism
   for (const rcbo of rcbos) {
     if ((rcbo.poles <= 2 && rcbo.phase === '3P') || (rcbo.poles >= 3 && rcbo.phase !== '3P')) {
       findings.push({
@@ -404,13 +404,34 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
         ruleRef: 'Правило УЗО №2',
       });
     }
-    if (rcbo.rcdMechanism === 'electronic' && voltageRelays.length === 0) {
+    if (rcbo.isWetZone && (rcbo.rcdLeakageMa ?? 30) > 30) {
+      findings.push({
+        id: `wet-high-rcbo-${rcbo.id}`,
+        severity: 'error',
+        title: `Влажная линия «${rcbo.label}» на дифавтомате >30 мА (${rcbo.rcdLeakageMa} мА)`,
+        detail: 'Для защиты людей во влажных зонах требуется дифзащита не более 30 мА (для санузлов и мокрых зон рекомендуется 10 мА).',
+        moduleId: rcbo.id,
+        ruleRef: 'ГОСТ Р 50571.4.41-2022 / ГОСТ Р 50571.7.701-2024',
+      });
+    }
+    if ((rcbo.rcdType === 'AC' || rcbo.rcdType === 'AC-S') && (rcbo.rcdLeakageMa ?? 30) <= 30) {
+      findings.push({
+        id: `rcbo-ac-${rcbo.id}`,
+        severity: 'warning',
+        title: `Дифавтомат «${rcbo.label}» типа AC — лучше тип A`,
+        detail: 'Современные LED-лампы, стиральные машины, ПК и роутеры имеют импульсные БП. АВДТ типа A (электромеханика) надёжно ловит и пульсирующие утечки.',
+        moduleId: rcbo.id,
+        ruleRef: 'Современный стандарт',
+      });
+    }
+    if (rcbo.rcdMechanism === 'electronic') {
       findings.push({
         id: `rcbo-elec-${rcbo.id}`,
-        severity: 'warning',
-        title: `Электронный дифавтомат «${rcbo.label}» без реле напряжения`,
-        detail: 'Электронный АВДТ чувствителен к обрыву нуля — защитите ввод реле напряжения или используйте электромеханический АВДТ.',
+        severity: voltageRelays.length === 0 ? 'error' : 'warning',
+        title: `Электронный дифавтомат «${rcbo.label}» зависит от напряжения сети`,
+        detail: 'При обрыве нуля электронный АВДТ теряет питание и перестаёт защищать человека. В домашний щит рекомендуется ставить электромеханический АВДТ (и обязательно защищать ввод реле напряжения).',
         moduleId: rcbo.id,
+        ruleRef: 'Надёжность дифзащиты',
       });
     }
   }
@@ -418,25 +439,47 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 6. Unprotected outgoing MCBs & Wet zone check
   const mcbs = shield.modules.filter((m) => m.kind === 'mcb');
   for (const mcb of mcbs) {
-    // Skip main incomer breaker in metering shield
-    if (isMetering && mcb.poles >= 3) continue;
+    // Skip main incomer breaker in 3P or 1P metering shield
+    if (isMetering && (mcb.poles >= 3 || (shield.phases === 1 && mcb.poles === 2 && mcb.ratedCurrent >= shield.incomerRating))) continue;
     // Skip low-voltage 12/24V DC lines (fed from DC PSU, no AC RCD needed on secondary side)
     if (mcb.supplyVoltage === 12 || mcb.supplyVoltage === 24) continue;
     const parentRcd = mcb.parentRcdId ? rcdMap.get(mcb.parentRcdId) : undefined;
     if (!parentRcd) {
-      if (mcb.isLowVoltageOrSecurity || mcb.isAutomationSupply) {
-        continue;
+      const hasExceptionFlag = Boolean(mcb.isLowVoltageOrSecurity || mcb.isAutomationSupply);
+      if (shield.earthing === 'TT') {
+        findings.push({
+          id: `mcb-no-rcd-${mcb.id}`,
+          severity: 'error',
+          title: `В схеме TT линия «${mcb.label}» без дифзащиты (УЗО) опасна!`,
+          detail: hasExceptionFlag
+            ? 'В системе TT ток замыкания на землю недостаточен для отключения автомата. Даже для ОПС, роутера и автоматики 230 В обязательно ставьте УЗО/АВДТ 30 мА тип A (без УЗО допустима только вторичка 12/24 В DC).'
+            : 'Привяжите автомат к групповому УЗО ≤30 мА или замените на дифавтомат — в системе TT ни одна линия 230 В не должна оставаться без УЗО.',
+          moduleId: mcb.id,
+          ruleRef: 'ГОСТ Р 50571.4.41-2022 п. 411.5.3 / ПУЭ 1.7.59',
+        });
+      } else if (hasExceptionFlag) {
+        findings.push({
+          id: `mcb-rcd-exception-${mcb.id}`,
+          severity: 'warning',
+          title: `Линия «${mcb.label}» отмечена как исключение без УЗО`,
+          detail: mcb.isLowVoltageOrSecurity
+            ? 'Без УЗО 30 мА допустима только строго стационарная ОПС/пожарная сигнализация без обычных розеток (и только в TN). Для роутера и Home Assistant в розетках ставьте отдельное УЗО или АВДТ 30 мА тип A!'
+            : 'Если 230 В выходит за пределы щита (к настенным кнопкам, выключателям или внешним реле), защитите линию УЗО/АВДТ 30 мА тип A. Без УЗО допустимо только питание внутри щита или вторичка 12/24 В DC.',
+          moduleId: mcb.id,
+          ruleRef: 'ГОСТ Р 50571.4.41-2022 п. 411.3.3',
+        });
+      } else {
+        findings.push({
+          id: `mcb-no-rcd-${mcb.id}`,
+          severity: mcb.isWetZone ? 'error' : 'warning',
+          title: `Линия «${mcb.label}» без дифзащиты (УЗО)`,
+          detail: mcb.isWetZone
+            ? 'Влажная зона (ванная, бойлер, улица) ОБЯЗАТЕЛЬНО должна быть защищена УЗО ≤30 мА (оптимально 10 мА)!'
+            : 'Привяжите автомат к групповому УЗО 30 мА в инспекторе или замените на дифавтомат (исключение только в TN для стационарной ОПС без розеток и внутренних цепей щита).',
+          moduleId: mcb.id,
+          ruleRef: 'ГОСТ Р 50571.4.41-2022 / ГОСТ Р 50571.7.701-2024',
+        });
       }
-      findings.push({
-        id: `mcb-no-rcd-${mcb.id}`,
-        severity: mcb.isWetZone ? 'error' : 'warning',
-        title: `Линия «${mcb.label}» без дифзащиты (УЗО)`,
-        detail: mcb.isWetZone
-          ? 'Влажная зона (ванная, бойлер, улица) ОБЯЗАТЕЛЬНО должна быть защищена УЗО ≤30 мА (оптимально 10 мА)!'
-          : 'Привяжите автомат к групповому УЗО 30 мА в инспекторе или замените на дифавтомат (исключение допустимо только для слаботочки/ОПС и цепей автоматики).',
-        moduleId: mcb.id,
-        ruleRef: 'ГОСТ Р 50571.4.41-2022 / ГОСТ Р 50571.7.701-2024',
-      });
     } else if (mcb.isWetZone && (parentRcd.rcdLeakageMa ?? 30) > 30) {
       findings.push({
         id: `wet-high-rcd-${mcb.id}`,
@@ -573,7 +616,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     const schemeHint =
       shield.earthing === 'TT'
         ? 'Для системы TT используйте строго схему 3+1 (3Ф) / 1+1 (1Ф) с разрядником N–PE.'
-        : 'Для системы TN-C-S / TN-S используйте схему 4+0 (3Ф) / 3+0.';
+        : 'Для системы TN-C-S / TN-S используйте схему 4+0 (3Ф) / 2+0 (1Ф) (либо 3+1 / 1+1).';
     findings.push({
       id: 'spd-reminder',
       severity: 'warning',
@@ -587,7 +630,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 9. Automation control protection
   const hasAutomation = shield.modules.some((m) => m.kind === 'contactor' || m.kind === 'smart_relay' || m.kind === 'priority_relay');
   const hasAutomationBreaker = shield.modules.some(
-    (m) => m.kind === 'mcb' && (m.isAutomationSupply || m.ratedCurrent <= 6),
+    (m) => (m.kind === 'mcb' || m.kind === 'rcbo') && (m.isAutomationSupply || m.ratedCurrent <= 6),
   );
   if (hasAutomation && !hasAutomationBreaker) {
     findings.push({
