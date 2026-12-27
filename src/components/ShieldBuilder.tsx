@@ -171,6 +171,7 @@ export function ShieldBuilder() {
   }, [showLegend]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -616,16 +617,8 @@ export function ShieldBuilder() {
         )}
 
         {/* Shield global parameters */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
-            gap: 10,
-            paddingTop: 10,
-            borderTop: '1px solid var(--border)',
-          }}
-        >
-          <div className="field" style={{ gridColumn: 'span 2' }}>
+        <div className="shield-settings-grid">
+          <div className="field shield-name-field">
             <label htmlFor="shield-name">Название щита</label>
             <input
               id="shield-name"
@@ -751,7 +744,7 @@ export function ShieldBuilder() {
           <Printer size={15} />
           Наклейки 18 мм
         </button>
-        <span style={{ flex: 1 }} />
+        <span className="pill-spacer" style={{ flex: 1 }} />
         <button
           type="button"
           className={`btn btn-sm ${showHelp ? 'btn-primary' : ''}`}
@@ -800,7 +793,7 @@ export function ShieldBuilder() {
       {/* VIEW 1: DIN RAILS + INSPECTOR */}
       {activeView === 'rails' && (
         <div className="builder-grid builder-non-print">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="builder-main-top">
             {/* Compact Live Phase + Audit Bar */}
             <div className="card" style={{ padding: '12px 16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -854,8 +847,11 @@ export function ShieldBuilder() {
                   <span className="badge badge-copper mono">{shield.earthing}</span>
                   {shield.purpose === 'metering' && <span className="badge badge-warn mono">ЩУ</span>}
                 </div>
-                <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--ink-secondary)' }}>
+                <span className="mono desktop-only-hint" style={{ fontSize: '0.75rem', color: 'var(--ink-secondary)' }}>
                   Перетаскивайте модули мышью · Ctrl+Z — отмена
+                </span>
+                <span className="mono mobile-only-hint" style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)' }}>
+                  Тап по модулю — настройка · Свайп рейки ←→
                 </span>
               </div>
 
@@ -898,13 +894,13 @@ export function ShieldBuilder() {
                     }}
                   >
                     <div className="din-rail-header">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <strong className="mono">DIN-рейка #{railIdx + 1}</strong>
-                        <span className={`badge ${isOverflow ? 'badge-danger' : 'badge-neutral'} mono`}>
+                      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px' }}>
+                        <strong className="mono" style={{ whiteSpace: 'nowrap' }}>DIN-рейка #{railIdx + 1}</strong>
+                        <span className={`badge ${isOverflow ? 'badge-danger' : 'badge-neutral'} mono`} style={{ whiteSpace: 'nowrap' }}>
                           {used} / {shield.modulesPerRail} M
                         </span>
                         {targetRail === railIdx && (
-                          <span className="badge badge-copper">Активна для добавления</span>
+                          <span className="badge badge-copper" style={{ whiteSpace: 'nowrap' }}>Активна для добавления</span>
                         )}
                       </div>
                       <span className="mono" style={{ fontSize: '0.74rem' }}>
@@ -1094,75 +1090,69 @@ export function ShieldBuilder() {
                   </div>
                 );
               })}
-            </div>
-
-            {/* Component Palette */}
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">
-                  <Plus size={18} color="var(--copper)" />
-                  Добавить модуль на DIN-рейку #{Math.min(targetRail, shield.railCount - 1) + 1}
-                </h3>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {Array.from({ length: shield.railCount }, (_, idx) => (
+              {selectedModule && (
+                <div className="mobile-selected-bar">
+                  <div className="mobile-selected-info">
+                    <span className="mobile-selected-kicker">Выбран модуль</span>
+                    <strong>{selectedModule.label}</strong>
+                    <span className="mono" style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>
+                      {formatModuleCode(selectedModule)} · Рейка #{selectedModule.railIndex + 1}
+                    </span>
+                  </div>
+                  <div className="mobile-selected-actions">
                     <button
-                      key={idx}
                       type="button"
-                      className={`btn btn-sm ${targetRail === idx ? 'btn-primary' : ''}`}
-                      onClick={() => setTargetRail(idx)}
+                      className="btn btn-icon btn-sm"
+                      aria-label="Сдвинуть влево"
+                      onClick={() => moveModuleHorizontally(selectedModule.id, -1)}
                     >
-                      Рейка {idx + 1}
+                      <ArrowLeft size={15} />
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-sm"
+                      aria-label="Сдвинуть вправо"
+                      onClick={() => moveModuleHorizontally(selectedModule.id, 1)}
+                    >
+                      <ArrowRight size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-sm"
+                      aria-label="На рейку выше"
+                      disabled={selectedModule.railIndex <= 0}
+                      onClick={() => moveModuleRail(selectedModule.id, -1)}
+                    >
+                      <ArrowUp size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-sm"
+                      aria-label="На рейку ниже"
+                      disabled={selectedModule.railIndex >= shield.railCount - 1}
+                      onClick={() => moveModuleRail(selectedModule.id, 1)}
+                    >
+                      <ArrowDown size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        if (typeof inspectorRef.current?.scrollIntoView === 'function') {
+                          inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                    >
+                      Настроить ↓
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div className="palette-grid">
-                {PALETTE_TEMPLATES.map((tpl, idx) => (
-                  <button
-                    key={tpl.kind}
-                    type="button"
-                    className="palette-item"
-                    onClick={() => addModuleFromTemplate(idx)}
-                  >
-                    <span className="palette-item-title">+ {tpl.title}</span>
-                    <span className="palette-item-meta">{tpl.meta}</span>
-                  </button>
-                ))}
-              </div>
+              )}
             </div>
-
-            {showLegend && (
-              <div className="card legend-card no-print">
-                <div className="card-header" style={{ marginBottom: 10 }}>
-                  <h3 className="card-title" style={{ fontSize: '0.94rem' }}>
-                    <BookOpen size={16} color="var(--copper)" />
-                    Легенда терминов и сокращений
-                  </h3>
-                  <button type="button" className="btn btn-sm" onClick={() => setShowLegend(false)}>
-                    Скрыть
-                  </button>
-                </div>
-                <div className="legend-grid">
-                  {COMPACT_LEGEND_GROUPS.map((group) => (
-                    <div key={group.title}>
-                      <div className="legend-group-title">{group.title}</div>
-                      <div className="legend-list">
-                        {group.items.map((item) => (
-                          <div key={item.code} className="legend-row">
-                            <span className="legend-code">{item.code}</span>
-                            <span>{item.meaning}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Right Inspector Panel */}
-          <aside className="inspector-panel">
+          {/* Right Inspector Panel (renders immediately under enclosure on mobile <= 1040px) */}
+          <aside ref={inspectorRef} className="inspector-panel" style={{ scrollMarginTop: 108 }}>
             {selectedModule ? (
               <div className="card">
                 <div className="card-header" style={{ marginBottom: 10 }}>
@@ -1596,6 +1586,72 @@ export function ShieldBuilder() {
               </div>
             )}
           </aside>
+
+          <div className="builder-main-bottom">
+            {/* Component Palette */}
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">
+                  <Plus size={18} color="var(--copper)" />
+                  Добавить модуль на DIN-рейку #{Math.min(targetRail, shield.railCount - 1) + 1}
+                </h3>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {Array.from({ length: shield.railCount }, (_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`btn btn-sm ${targetRail === idx ? 'btn-primary' : ''}`}
+                      onClick={() => setTargetRail(idx)}
+                    >
+                      Рейка {idx + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="palette-grid">
+                {PALETTE_TEMPLATES.map((tpl, idx) => (
+                  <button
+                    key={tpl.kind}
+                    type="button"
+                    className="palette-item"
+                    onClick={() => addModuleFromTemplate(idx)}
+                  >
+                    <span className="palette-item-title">+ {tpl.title}</span>
+                    <span className="palette-item-meta">{tpl.meta}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showLegend && (
+              <div className="card legend-card no-print">
+                <div className="card-header" style={{ marginBottom: 10 }}>
+                  <h3 className="card-title" style={{ fontSize: '0.94rem' }}>
+                    <BookOpen size={16} color="var(--copper)" />
+                    Легенда терминов и сокращений
+                  </h3>
+                  <button type="button" className="btn btn-sm" onClick={() => setShowLegend(false)}>
+                    Скрыть
+                  </button>
+                </div>
+                <div className="legend-grid">
+                  {COMPACT_LEGEND_GROUPS.map((group) => (
+                    <div key={group.title}>
+                      <div className="legend-group-title">{group.title}</div>
+                      <div className="legend-list">
+                        {group.items.map((item) => (
+                          <div key={item.code} className="legend-row">
+                            <span className="legend-code">{item.code}</span>
+                            <span>{item.meaning}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

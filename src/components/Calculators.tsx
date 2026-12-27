@@ -195,7 +195,7 @@ export function Calculators() {
         <button type="button" className={`pill-btn ${tab === 'conduit' ? 'active' : ''}`} onClick={() => setTab('conduit')}>
           <Cable size={15} /> Гофра и Свет
         </button>
-        <span style={{ flex: 1 }} />
+        <span className="pill-spacer" style={{ flex: 1 }} />
         <button
           type="button"
           className={`btn btn-sm ${showCalcHelp ? 'btn-primary' : ''}`}

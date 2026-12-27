@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, QrCode, X } from 'lucide-react';
 import { renderSVG } from 'uqr';
 import { encodeShieldToShareParam } from '../lib/shieldStorage';
@@ -11,6 +11,14 @@ interface ShareShieldModalProps {
 
 export function ShareShieldModal({ shield, onClose }: ShareShieldModalProps) {
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const shareUrl = useMemo(() => {
     const param = encodeShieldToShareParam(shield, true);
@@ -56,15 +64,32 @@ export function ShareShieldModal({ shield, onClose }: ShareShieldModalProps) {
   };
 
   return (
-    <div className="modal-backdrop no-print" role="dialog" aria-modal="true" aria-label="Поделиться щитом">
+    <div
+      className="modal-backdrop no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Поделиться щитом"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal-card">
-        <div className="card-header" style={{ marginBottom: 10 }}>
-          <h3 className="card-title">
-            <QrCode size={18} color="var(--copper)" />
-            Поделиться щитом (ссылка и QR)
+        <div
+          className="card-header"
+          style={{ marginBottom: 10, flexWrap: 'nowrap', alignItems: 'flex-start' }}
+        >
+          <h3 className="card-title" style={{ minWidth: 0 }}>
+            <QrCode size={18} color="var(--copper)" style={{ flexShrink: 0 }} />
+            <span>Поделиться щитом (ссылка и QR)</span>
           </h3>
-          <button type="button" className="btn btn-icon btn-sm" aria-label="Закрыть окно" onClick={onClose}>
-            <X size={15} />
+          <button
+            type="button"
+            className="btn btn-icon btn-sm"
+            style={{ flexShrink: 0 }}
+            aria-label="Закрыть окно"
+            onClick={onClose}
+          >
+            <X size={16} />
           </button>
         </div>
 
@@ -72,16 +97,16 @@ export function ShareShieldModal({ shield, onClose }: ShareShieldModalProps) {
           Весь проект щита закодирован прямо в ссылке — без серверов и регистрации. Можно наклеить QR-код на дверцу щита для быстрого доступа со смартфона.
         </p>
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
           <input
             className="input mono"
-            style={{ fontSize: '0.78rem' }}
+            style={{ fontSize: '0.78rem', minWidth: 180, flex: '1 1 200px' }}
             readOnly
             value={shareUrl}
             aria-label="Ссылка для отправки щита"
             onFocus={(e) => e.currentTarget.select()}
           />
-          <button type="button" className="btn btn-primary btn-sm" onClick={copyLink}>
+          <button type="button" className="btn btn-primary btn-sm" style={{ flex: '1 0 auto' }} onClick={copyLink}>
             {copied ? <Check size={14} /> : <Copy size={14} />}
             {copied ? 'Скопировано' : 'Копировать'}
           </button>

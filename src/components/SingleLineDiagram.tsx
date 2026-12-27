@@ -158,12 +158,13 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
       <div className="sld-wrap">
         <svg
           ref={svgRef}
+          className="sld-svg"
           viewBox={`0 0 ${svgW} ${svgH}`}
           width={svgW}
           height={svgH}
           role="img"
           aria-label={`Однолинейная схема щита ${shield.name}`}
-          style={{ background: '#ffffff', borderRadius: 8, maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
+          style={{ background: '#ffffff', borderRadius: 8, height: 'auto', display: 'block', margin: '0 auto' }}
         >
           {/* Border frame */}
           <rect x="8" y="8" width={svgW - 16} height={svgH - 16} fill="#ffffff" stroke="#1e2d3d" strokeWidth="2" />

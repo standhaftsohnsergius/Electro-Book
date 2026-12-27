@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -204,6 +204,7 @@ const RCD_TEST_STORAGE_KEY = 'electro-book:rcd-last-test:v1';
 export function DiagnosticsSection() {
   const [selectedSymptomId, setSelectedSymptomId] = useState<string>(SYMPTOMS[0].id);
   const [search, setSearch] = useState('');
+  const detailRef = useRef<HTMLDivElement | null>(null);
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem(CHECKLIST_STORAGE_KEY);
@@ -303,7 +304,7 @@ export function DiagnosticsSection() {
             <Stethoscope size={20} color="var(--copper)" />
             Интерактивный диагност по симптомам
           </h2>
-          <div className="kb-search-box" style={{ marginBottom: 0, minWidth: 270, maxWidth: '100%' }}>
+          <div className="kb-search-box" style={{ marginBottom: 0, width: '100%', maxWidth: 320 }}>
             <Search size={15} className="kb-search-icon" />
             <input
               type="search"
@@ -322,7 +323,14 @@ export function DiagnosticsSection() {
                 key={s.id}
                 type="button"
                 className={`symptom-card ${currentSymptom.id === s.id ? 'active' : ''}`}
-                onClick={() => setSelectedSymptomId(s.id)}
+                onClick={() => {
+                  setSelectedSymptomId(s.id);
+                  if (window.innerWidth <= 1040 && typeof detailRef.current?.scrollIntoView === 'function') {
+                    window.requestAnimationFrame(() => {
+                      detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
+                  }
+                }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <span
@@ -339,6 +347,7 @@ export function DiagnosticsSection() {
           </div>
 
           <div
+            ref={detailRef}
             className="diag-detail-sticky"
             style={{
               background: 'var(--bg-canvas)',
@@ -348,6 +357,7 @@ export function DiagnosticsSection() {
               display: 'flex',
               flexDirection: 'column',
               gap: 14,
+              scrollMarginTop: 108,
             }}
           >
             <div>

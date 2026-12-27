@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -41,6 +41,7 @@ interface KnowledgeBaseProps {
 export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBaseProps) {
   const [activeChapter, setActiveChapter] = useState<string>('basics');
   const [query, setQuery] = useState('');
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -114,7 +115,14 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                 key={ch.id}
                 type="button"
                 className={`kb-nav-item ${effectiveChapter === ch.id ? 'active' : ''}`}
-                onClick={() => setActiveChapter(ch.id)}
+                onClick={() => {
+                  setActiveChapter(ch.id);
+                  if (window.innerWidth <= 1040 && typeof contentRef.current?.scrollIntoView === 'function') {
+                    window.requestAnimationFrame(() => {
+                      contentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
+                  }
+                }}
               >
                 <span>{ch.shortTitle}</span>
               </button>
@@ -126,7 +134,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
             )}
           </nav>
 
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+          <div className="kb-sidebar-cheatsheet" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6 }}>
               БЫСТРАЯ ШПАРГАЛКА КАБЕЛЬ → АВТОМАТ
             </div>
@@ -155,7 +163,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
           </div>
         </aside>
 
-        <div className="kb-content">
+        <div ref={contentRef} className="kb-content" style={{ scrollMarginTop: 108 }}>
           {effectiveChapter === 'basics' && (
             <>
               <div className="card">

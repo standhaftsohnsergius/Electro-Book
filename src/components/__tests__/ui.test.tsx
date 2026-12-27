@@ -197,4 +197,54 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('opens and closes ShareShieldModal via Escape and backdrop click, and keeps mobile bar free of nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // Mobile quick-control bar should be present when a module is selected (default has first module selected or click one)
+    const firstMod = el.querySelector('.din-module .din-label-text') as HTMLElement | null;
+    expect(firstMod).not.toBeNull();
+    act(() => {
+      firstMod!.click();
+    });
+    expect(el.querySelector('.mobile-selected-bar')).not.toBeNull();
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    const openShareModal = () => {
+      const shareBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('QR / Ссылка'),
+      );
+      expect(shareBtn).toBeDefined();
+      act(() => {
+        shareBtn!.click();
+      });
+    };
+
+    // 1. Open and close via Escape
+    openShareModal();
+    expect(el.querySelector('.modal-backdrop')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(el.querySelector('.modal-backdrop')).toBeNull();
+
+    // 2. Open and close via backdrop click (clicking inside card should keep it open)
+    openShareModal();
+    const card = el.querySelector('.modal-card') as HTMLElement;
+    expect(card).not.toBeNull();
+    act(() => {
+      card.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(el.querySelector('.modal-backdrop')).not.toBeNull();
+
+    const backdrop = el.querySelector('.modal-backdrop') as HTMLElement;
+    act(() => {
+      backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(el.querySelector('.modal-backdrop')).toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });
