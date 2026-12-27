@@ -91,8 +91,11 @@ describe('UI component & accessibility checks', () => {
     });
   });
 
-  it('switches across Calculators tabs including new v2.0 calculators', () => {
+  it('switches across Calculators tabs including new v2.0 calculators and shows guide + symbol legend', () => {
     const { root, container: el } = mount(<Calculators />);
+    expect(el.textContent).toContain('Как работать с калькуляторами');
+    expect(el.textContent).toContain('ΔU');
+    expect(el.textContent).toContain('cos φ');
     const tabLabels = ['Резерв / АВР', 'Тёплый пол', 'EV-зарядка', 'Стабилизатор', 'Ток КЗ (B/C/D)', 'Гофра и Свет'];
     for (const label of tabLabels) {
       const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes(label));
@@ -102,6 +105,54 @@ describe('UI component & accessibility checks', () => {
       });
       expect(el.textContent?.length).toBeGreaterThan(200);
     }
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('selects neighboring DIN modules even when clicking label or footer tags and shows role help + note + legend', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // Verify usage guide and compact legend render
+    expect(el.textContent).toContain('Как пользоваться конструктором DIN-щитов');
+    expect(el.textContent).toContain('Легенда терминов и сокращений');
+
+    const findModule = (label: string) =>
+      Array.from(el.querySelectorAll('.din-module')).find((d) =>
+        d.querySelector('.din-label-text')?.textContent?.trim() === label,
+      )!;
+
+    // 1. Select РН фаза L2
+    const vr2 = findModule('РН фаза L2');
+    expect(vr2).toBeDefined();
+    act(() => {
+      (vr2.querySelector('.din-label-text') as HTMLElement).click();
+    });
+    expect(el.querySelector('.inspector-panel h3')?.textContent).toBe('РН фаза L2');
+    expect(el.querySelector('.inspector-role-box')?.textContent).toContain('Реле напряжения');
+
+    // 2. Click bottom label of neighboring ЭМ 3Ф (HA)
+    const meter = findModule('ЭМ 3Ф (HA)');
+    expect(meter).toBeDefined();
+    act(() => {
+      (meter.querySelector('.din-label-text') as HTMLElement).click();
+    });
+    expect(el.querySelector('.inspector-panel h3')?.textContent).toBe('ЭМ 3Ф (HA)');
+    expect(el.querySelector('.inspector-role-box')?.textContent).toContain('Энергомонитор');
+    expect((el.querySelector('#mod-note') as HTMLTextAreaElement).value).toContain('Shelly');
+
+    // 3. Click footer tag of Кросс-модуль 4×7
+    const cross = findModule('Кросс-модуль 4×7');
+    expect(cross).toBeDefined();
+    act(() => {
+      (cross.querySelector('.din-footer-tags') as HTMLElement).click();
+    });
+    expect(el.querySelector('.inspector-panel h3')?.textContent).toBe('Кросс-модуль 4×7');
+    expect(el.querySelector('.inspector-role-box')?.textContent).toContain('Распределительный блок');
+
+    // Confirm zero nested buttons still holds
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
 
     act(() => {
       root.unmount();

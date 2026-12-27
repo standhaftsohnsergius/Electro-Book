@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BatteryCharging,
@@ -8,11 +8,13 @@ import {
   CheckCircle2,
   Flame,
   Gauge,
+  HelpCircle,
   Ruler,
   ShieldCheck,
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
+import { CALC_LEGEND_ITEMS } from '../data/builderHelp';
 import {
   calculateCableAndBreaker,
   checkWireDiameter,
@@ -26,6 +28,22 @@ type LoadPresetKind = 'resistive' | 'mixed' | 'motor' | 'manual';
 
 export function Calculators() {
   const [tab, setTab] = useState<CalcTab>('cable');
+  const [showCalcHelp, setShowCalcHelp] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('electro-book:calc-help-open:v1');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electro-book:calc-help-open:v1', showCalcHelp ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showCalcHelp]);
 
   // 1. Cable & voltage drop state
   const [powerKw, setPowerKw] = useState(3.5);
@@ -177,7 +195,44 @@ export function Calculators() {
         <button type="button" className={`pill-btn ${tab === 'conduit' ? 'active' : ''}`} onClick={() => setTab('conduit')}>
           <Cable size={15} /> Гофра и Свет
         </button>
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          className={`btn btn-sm ${showCalcHelp ? 'btn-primary' : ''}`}
+          onClick={() => setShowCalcHelp((v) => !v)}
+          aria-expanded={showCalcHelp}
+        >
+          <HelpCircle size={14} />
+          Как пользоваться
+        </button>
       </div>
+
+      {showCalcHelp && (
+        <div className="card help-guide-card no-print">
+          <div className="card-header" style={{ marginBottom: 8 }}>
+            <h3 className="card-title" style={{ fontSize: '0.93rem' }}>
+              <HelpCircle size={16} color="var(--copper)" />
+              Как работать с калькуляторами и читать обозначения
+            </h3>
+            <button type="button" className="btn btn-sm" onClick={() => setShowCalcHelp(false)}>
+              Скрыть
+            </button>
+          </div>
+          <ul style={{ paddingLeft: 18, fontSize: '0.82rem', color: 'var(--ink-secondary)', display: 'grid', gap: 4, marginBottom: 10 }}>
+            <li><strong>Быстрый старт:</strong> выбирайте готовые кнопки-примеры (например, «Чайник / Бойлер 3,5 кВт») и подставляйте свою длину и мощность — итог пересчитывается мгновенно.</li>
+            <li><strong>Запас и предупреждения:</strong> жёлтые/красные плашки показывают ограничения (перегрев, просадка ΔU, предел контактов терморегулятора, обязательный тип УЗО).</li>
+            <li><strong>Связь с конструктором:</strong> полученные номиналы кабеля, автомата и УЗО сразу вносите в раздел «Конструктор щита», где аудит ПУЭ перепроверит всю схему целиком.</li>
+          </ul>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', paddingTop: 8, borderTop: '1px dashed var(--border-strong)' }}>
+            {CALC_LEGEND_ITEMS.map((item) => (
+              <div key={item.code} className="legend-row">
+                <span className="legend-code">{item.code}</span>
+                <span>{item.meaning}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 1. CABLE & VOLTAGE DROP */}
       {tab === 'cable' && (

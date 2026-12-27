@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUp,
   BookmarkCheck,
+  BookOpen,
   CheckCircle2,
   ClipboardCopy,
   Copy,
@@ -14,6 +15,7 @@ import {
   FileSpreadsheet,
   FileText,
   GitBranch,
+  HelpCircle,
   Layers,
   Plus,
   Printer,
@@ -27,6 +29,11 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import {
+  BUILDER_QUICK_STEPS,
+  COMPACT_LEGEND_GROUPS,
+  MODULE_ROLE_HELP,
+} from '../data/builderHelp';
 import {
   estimateBomCost,
   getMatchingEnclosures,
@@ -128,6 +135,40 @@ export function ShieldBuilder() {
   // BOM pricing state
   const [priceTier, setPriceTier] = useState<PriceTier>('standard');
   const [priceOverrides, setPriceOverrides] = useState<Record<string, number>>({});
+
+  // Help guide & compact legend visibility (persisted)
+  const [showHelp, setShowHelp] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('electro-book:builder-help-open:v1');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [showLegend, setShowLegend] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('electro-book:builder-legend-open:v1');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electro-book:builder-help-open:v1', showHelp ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showHelp]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('electro-book:builder-legend-open:v1', showLegend ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showLegend]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -710,7 +751,51 @@ export function ShieldBuilder() {
           <Printer size={15} />
           Наклейки 18 мм
         </button>
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          className={`btn btn-sm ${showHelp ? 'btn-primary' : ''}`}
+          onClick={() => setShowHelp((v) => !v)}
+          aria-expanded={showHelp}
+        >
+          <HelpCircle size={14} />
+          Как пользоваться
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${showLegend ? 'btn-primary' : ''}`}
+          onClick={() => setShowLegend((v) => !v)}
+          aria-expanded={showLegend}
+        >
+          <BookOpen size={14} />
+          Легенда
+        </button>
       </div>
+
+      {showHelp && (
+        <div className="card help-guide-card no-print">
+          <div className="card-header" style={{ marginBottom: 10 }}>
+            <h3 className="card-title" style={{ fontSize: '0.94rem' }}>
+              <HelpCircle size={16} color="var(--copper)" />
+              Как пользоваться конструктором DIN-щитов
+            </h3>
+            <button type="button" className="btn btn-sm" onClick={() => setShowHelp(false)}>
+              Скрыть
+            </button>
+          </div>
+          <div className="help-guide-grid">
+            {BUILDER_QUICK_STEPS.map((step) => (
+              <div key={step.num} className="help-step-item">
+                <div className="help-step-head">
+                  <span className="help-step-num">{step.num}</span>
+                  <span>{step.title}</span>
+                </div>
+                <p style={{ color: 'var(--ink-secondary)' }}>{step.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* VIEW 1: DIN RAILS + INSPECTOR */}
       {activeView === 'rails' && (
@@ -854,6 +939,11 @@ export function ShieldBuilder() {
                               style={{ width: pxWidth }}
                               className={`din-module ${isSelected ? 'selected' : ''} ${hasErr ? 'has-error' : ''} ${isOff ? 'is-off' : ''} ${dragOverModId === mod.id ? 'drag-target' : ''}`}
                               title={fullTooltip}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedId(mod.id);
+                                setTargetRail(railIdx);
+                              }}
                               onDragStart={(e) => {
                                 setDraggingId(mod.id);
                                 e.dataTransfer.setData('text/plain', mod.id);
@@ -880,10 +970,11 @@ export function ShieldBuilder() {
                                 setDragOverModId(null);
                               }}
                             >
-                              {/* Accessible non-nested select button */}
+                              {/* Full-card accessible overlay button (sibling of lever button — 0 nested buttons) */}
                               <button
                                 type="button"
                                 className="din-select-btn"
+                                draggable={false}
                                 aria-label={`Выбрать ${mod.label} (${formatModuleCode(mod)})`}
                                 aria-pressed={isSelected}
                                 onClick={(e) => {
@@ -891,7 +982,9 @@ export function ShieldBuilder() {
                                   setSelectedId(mod.id);
                                   setTargetRail(railIdx);
                                 }}
-                              >
+                              />
+
+                              <div className="din-module-content">
                                 <div
                                   className="din-module-phase-strip"
                                   style={{ background: getPhaseCssColor(mod.phase) }}
@@ -944,7 +1037,7 @@ export function ShieldBuilder() {
                                 {mod.kind === 'terminals' && (
                                   <div className="din-subtag">L / N / PE</div>
                                 )}
-                              </button>
+                              </div>
 
                               {/* Sibling toggle control — NEVER nested inside another button */}
                               {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu'].includes(mod.kind) && (
@@ -961,6 +1054,8 @@ export function ShieldBuilder() {
                                     aria-pressed={!isOff}
                                     onClick={(e) => {
                                       e.stopPropagation();
+                                      setSelectedId(mod.id);
+                                      setTargetRail(railIdx);
                                       updateModule(mod.id, { enabled: isOff });
                                     }}
                                   >
@@ -1035,6 +1130,35 @@ export function ShieldBuilder() {
                 ))}
               </div>
             </div>
+
+            {showLegend && (
+              <div className="card legend-card no-print">
+                <div className="card-header" style={{ marginBottom: 10 }}>
+                  <h3 className="card-title" style={{ fontSize: '0.94rem' }}>
+                    <BookOpen size={16} color="var(--copper)" />
+                    Легенда терминов и сокращений
+                  </h3>
+                  <button type="button" className="btn btn-sm" onClick={() => setShowLegend(false)}>
+                    Скрыть
+                  </button>
+                </div>
+                <div className="legend-grid">
+                  {COMPACT_LEGEND_GROUPS.map((group) => (
+                    <div key={group.title}>
+                      <div className="legend-group-title">{group.title}</div>
+                      <div className="legend-list">
+                        {group.items.map((item) => (
+                          <div key={item.code} className="legend-row">
+                            <span className="legend-code">{item.code}</span>
+                            <span>{item.meaning}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right Inspector Panel */}
@@ -1090,6 +1214,50 @@ export function ShieldBuilder() {
                       <ArrowDown size={14} />
                     </button>
                   </div>
+                </div>
+
+                {/* Role explanation + live context for selected module */}
+                <div className="inspector-role-box">
+                  <p>
+                    <strong>Что это:</strong> {MODULE_ROLE_HELP[selectedModule.kind].summary}
+                  </p>
+                  <p style={{ marginTop: 4 }}>
+                    <strong>Как подключать:</strong> {MODULE_ROLE_HELP[selectedModule.kind].wiringTip}
+                  </p>
+                  {selectedModule.kind === 'rcd' && (() => {
+                    const kids = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === selectedModule.id);
+                    const totalA = kids.reduce((acc, k) => acc + k.ratedCurrent, 0);
+                    return (
+                      <div className="inspector-live-strip mono">
+                        <span>
+                          Подключено автоматов: <strong>{kids.length} шт.</strong>
+                          {kids.length > 0 ? ` (сумма ${totalA} А)` : ' — привяжите линии в их инспекторе'}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                  {selectedModule.kind === 'meter' && (
+                    <div className="inspector-live-strip mono">
+                      <span>Показание по щиту: <strong>{analysis.totalDemandKw} кВт</strong> (уст. {analysis.totalInstalledKw} кВт)</span>
+                      <span>
+                        {analysis.phaseStats.map((ps) => `${ps.phase}: ${ps.currentA} А`).join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  {selectedModule.kind === 'cross_module' && (
+                    <div className="inspector-live-strip mono">
+                      <span>
+                        Линий: {analysis.phaseStats.map((ps) => `${ps.phase}=${ps.lineCount}`).join(' · ')}
+                      </span>
+                      <span>Текущий перекос фаз: <strong>{analysis.maxPhaseImbalancePct}%</strong></span>
+                    </div>
+                  )}
+                  {selectedModule.kind === 'voltage_relay' && (
+                    <div className="inspector-live-strip mono">
+                      <span>Рекомендация ГОСТ 230 В: <strong>190–255 В</strong></span>
+                      <span>Задержка повторного вкл.: <strong>180–300 с</strong> (компрессоры)</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="inspector-fields">
@@ -1379,6 +1547,18 @@ export function ShieldBuilder() {
                       )}
                     </div>
                   )}
+
+                  <div className="field full" style={{ marginTop: 4 }}>
+                    <label htmlFor="mod-note">Заметка / комментарий к модулю</label>
+                    <textarea
+                      id="mod-note"
+                      className="textarea"
+                      rows={2}
+                      placeholder="Напр.: модель, уставки, особенности подключения"
+                      value={selectedModule.note ?? ''}
+                      onChange={(e) => updateModule(selectedModule.id, { note: e.target.value })}
+                    />
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
@@ -1421,7 +1601,22 @@ export function ShieldBuilder() {
 
       {/* VIEW 2: SINGLE-LINE DIAGRAM */}
       {activeView === 'singleline' && (
-        <SingleLineDiagram shield={shield} analysis={analysis} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <SingleLineDiagram shield={shield} analysis={analysis} />
+          {showLegend && (
+            <div className="card legend-card no-print">
+              <div className="legend-group-title" style={{ marginBottom: 8 }}>Условные обозначения на схеме</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px' }}>
+                {COMPACT_LEGEND_GROUPS[2].items.map((item) => (
+                  <div key={item.code} className="legend-row">
+                    <span className="legend-code">{item.code}</span>
+                    <span>{item.meaning}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* VIEW 3: DOOR SCHEDULE */}
