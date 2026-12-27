@@ -39,14 +39,21 @@ describe('electricalCalc', () => {
     expect(res.voltageDropPct).toBeLessThanOrEqual(3);
   });
 
-  it('detects undersized TU wire vs honest GOST wire', () => {
+  it('detects undersized TU wire vs honest GOST wire using ГОСТ 22483-2021 R20 limits', () => {
     const honest = checkWireDiameter(1.78, 2.5);
     expect(honest.verdict).toBe('gost');
     expect(honest.maxSafeBreakerA).toBe(16);
+    expect(honest.gostMaxR20OhmKm).toBe(7.41);
+    expect(honest.estimatedR20OhmKm).toBeLessThanOrEqual(7.41);
+
+    const borderline = checkWireDiameter(1.74, 2.5);
+    expect(borderline.verdict).toBe('borderline');
+    expect(borderline.estimatedR20OhmKm).toBeLessThanOrEqual(7.41);
 
     const undersized = checkWireDiameter(1.5, 2.5);
     expect(undersized.verdict).toBe('undersized');
     expect(undersized.maxSafeBreakerA).toBe(10);
+    expect(undersized.estimatedR20OhmKm).toBeGreaterThan(7.41);
   });
 
   it('evaluates RCD protection by upstream incomer OR downstream breaker sum', () => {
@@ -159,5 +166,37 @@ describe('shieldEngine PUE auditor', () => {
     expect(ids).toContain('cable-over-mcb1');
     expect(ids).toContain('tt-two-stage');
     expect(analysis.errorCount).toBeGreaterThanOrEqual(5);
+  });
+
+  it('reminds about 3+1 SPD scheme per ГОСТ Р 50571.5.53-2013 in TT earthing', () => {
+    const ttWithSpd: ShieldConfig = {
+      id: 'tt-spd-test',
+      name: 'TT SPD test',
+      description: '',
+      phases: 3,
+      earthing: 'TT',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        {
+          id: 'spd1',
+          kind: 'spd',
+          railIndex: 0,
+          label: 'УЗИП I+II',
+          phase: '3P',
+          poles: 4,
+          modules: 4,
+          ratedCurrent: 40,
+        },
+      ],
+    };
+    const analysis = analyzeShield(ttWithSpd);
+    const reminder = analysis.findings.find((f) => f.id === 'spd-reminder');
+    expect(reminder).toBeDefined();
+    expect(reminder?.severity).toBe('warning');
+    expect(reminder?.detail).toContain('3+1');
+    expect(reminder?.ruleRef).toContain('ГОСТ Р 50571.5.53-2013');
   });
 });

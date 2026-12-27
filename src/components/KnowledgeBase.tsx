@@ -418,6 +418,12 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                     модульный автомат при импульсе тока молнии может свариться.
                   </li>
                   <li>
+                    <strong>Схема подключения по системе заземления (ГОСТ Р 50571.5.53-2013 разд. 534):</strong> для{' '}
+                    <strong>TN-C-S / TN-S</strong> применяют схему <strong>4+0</strong> (3Ф) / <strong>3+0</strong>, а для{' '}
+                    <strong>TT</strong> — строго схему <strong>3+1</strong> (3Ф) / <strong>1+1</strong> (через разрядник между N и PE),
+                    чтобы ток утечки при старении варистора не попал на ваш локальный контур PE.
+                  </li>
+                  <li>
                     <strong>Короткие проводники и контур:</strong> длина подключений УЗИП к фазам и шине PE должна быть минимальной (суммарно ≤0,5 м),
                     сечение к PE — не менее 6–10 мм² Cu, и обязателен качественный контур заземления.
                   </li>
@@ -472,6 +478,17 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                       ))}
                     </tbody>
                   </table>
+                </div>
+
+                <div className="callout info" style={{ marginBottom: 12 }}>
+                  <Info size={18} className="callout-icon" />
+                  <div>
+                    <strong>Почему в таблице указано сопротивление R₂₀ и АВ ≤ 16 А на 2,5 мм²?</strong> По{' '}
+                    <strong>ГОСТ 22483-2021 (IEC 60228)</strong> нормируется электрическое сопротивление жилы при 20 °C (Ом/км),
+                    а не строгий диаметр. Автомат подбирается по <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> и{' '}
+                    <strong>ГОСТ IEC 60898-1-2020</strong> с учётом тока гарантированного срабатывания за 1 час{' '}
+                    <strong>I₂ = 1,45 × In</strong> (для АВ 16 А это 23,2 А — соответствует скрытой прокладке 2,5 мм² Cu) и лимита розеток 16 А (<strong>ГОСТ IEC 60884-1</strong>).
+                  </div>
                 </div>
 
                 <div className="callout info">

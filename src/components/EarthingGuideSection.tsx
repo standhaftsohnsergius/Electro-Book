@@ -128,9 +128,9 @@ function ScenarioSvg({ scenarioId }: { scenarioId: EarthingScenarioId }) {
         <text x="683" y="83" textAnchor="middle" fontSize="9.8" fill="#15803d" fontWeight="700">сразу сработает УЗО (≤30/10 мА)</text>
 
         <rect x="565" y="110" width="236" height="68" rx="9" fill="#ecfdf5" stroke="#15803d" strokeWidth="2" />
-        <text x="683" y="132" textAnchor="middle" fontSize="11" fontWeight="800" fill="#166534">ДСУП в ванной (КУП)</text>
-        <text x="683" y="150" textAnchor="middle" fontSize="9.5" fill="#166534">ПуГВ 4–6 мм²: ванна + трубы + полотенце-</text>
-        <text x="683" y="164" textAnchor="middle" fontSize="9.5" fill="#166534">сушитель + инсталляция → шина PE</text>
+        <text x="683" y="132" textAnchor="middle" fontSize="10.6" fontWeight="800" fill="#166534">ДСУП (ГОСТ 50571.7.701)</text>
+        <text x="683" y="150" textAnchor="middle" fontSize="9.3" fill="#166534">≥2,5/4 мм² Cu: ванна + трубы +</text>
+        <text x="683" y="164" textAnchor="middle" fontSize="9.3" fill="#166534">полотенцесушитель + инсталляция → PE</text>
       </svg>
     );
   }
@@ -281,7 +281,7 @@ export function EarthingGuideSection() {
       <div className="card">
         <h2 className="section-heading">
           <ShieldCheck size={20} color="var(--copper)" />
-          Все 5 систем заземления (ПУЭ 1.7.3) и расшифровка букв
+          Все 5 систем заземления (ГОСТ 30331.1-2013 / ПУЭ 1.7.3) и расшифровка букв
         </h2>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, marginBottom: 14 }}>

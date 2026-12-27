@@ -21,25 +21,26 @@ export interface CableCalcResult {
 
 const STANDARD_BREAKERS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100];
 
-// Conservative PUE 7 / GOST R 50571 residential continuous ampacity (A)
+// ГОСТ Р 50571.5.52-2011 (табл. B.52.2/B.52.4, способ B1/B2 — в трубе/штробе)
 const AMPACITY_CU_CONCEALED: Record<number, number> = {
   1.5: 15,
   2.5: 21,
   4: 27,
   6: 34,
   10: 50,
-  16: 70,
-  25: 90,
+  16: 68,
+  25: 89,
 };
 
+// ГОСТ 31996-2012 (табл. 19) / ГОСТ Р 50571.5.52-2011 (способ C)
 const AMPACITY_CU_OPEN: Record<number, number> = {
-  1.5: 19,
+  1.5: 19.5,
   2.5: 27,
-  4: 38,
+  4: 36,
   6: 46,
-  10: 70,
-  16: 85,
-  25: 115,
+  10: 63,
+  16: 84,
+  25: 112,
 };
 
 const AMPACITY_AL_CONCEALED: Record<number, number> = {
@@ -132,10 +133,22 @@ export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult
   };
 }
 
+// ГОСТ 22483-2021 (IEC 60228:2004), Таблица 1 — макс. сопротивление медной жилы класса 1 при 20 °C (Ом/км)
+export const GOST_22483_MAX_R20_CU_CLASS1: Record<number, number> = {
+  1.5: 12.1,
+  2.5: 7.41,
+  4: 4.61,
+  6: 3.08,
+  10: 1.83,
+  16: 1.15,
+};
+
 export interface WireCheckResult {
   measuredSectionMm2: number;
   declaredSectionMm2: number;
   deviationPct: number;
+  estimatedR20OhmKm: number;
+  gostMaxR20OhmKm: number | null;
   verdict: 'gost' | 'borderline' | 'undersized';
   verdictText: string;
   maxSafeBreakerA: number;
@@ -145,32 +158,45 @@ export function checkWireDiameter(diameterMm: number, declaredSectionMm2: number
   const safeD = Math.max(0.1, diameterMm);
   const measuredSectionMm2 = (Math.PI * safeD * safeD) / 4;
   const deviationPct = ((measuredSectionMm2 - declaredSectionMm2) / declaredSectionMm2) * 100;
+  // IACS pure annealed copper resistivity at 20°C: 17.241 Ohm*mm²/km
+  const estimatedR20OhmKm = 17.241 / measuredSectionMm2;
+  const gostMaxR20OhmKm = GOST_22483_MAX_R20_CU_CLASS1[declaredSectionMm2] ?? null;
 
   let verdict: WireCheckResult['verdict'] = 'gost';
-  let verdictText = 'Отлично: жила соответствует честному ГОСТ-сечению.';
+  let verdictText =
+    gostMaxR20OhmKm !== null
+      ? `Отлично: расчётное R₂₀ (≈ ${estimatedR20OhmKm.toFixed(2)} Ом/км) укладывается в норму ГОСТ 22483-2021 (≤ ${gostMaxR20OhmKm} Ом/км) с запасом.`
+      : 'Отлично: жила соответствует честному ГОСТ-сечению.';
 
-  if (deviationPct < -12) {
+  if ((gostMaxR20OhmKm !== null && estimatedR20OhmKm > gostMaxR20OhmKm) || deviationPct < -10) {
     verdict = 'undersized';
     verdictText =
-      'Сильно заниженный «ТУ-кабель»! Реальное сечение меньше заявленного более чем на 12% — берите автомат на ступень ниже или замените кабель.';
-  } else if (deviationPct < -5) {
+      gostMaxR20OhmKm !== null
+        ? `Заниженный «ТУ-кабель»! Даже из эталонной меди IACS сопротивление R₂₀ ≈ ${estimatedR20OhmKm.toFixed(2)} Ом/км превышает предел ГОСТ 22483-2021 (≤ ${gostMaxR20OhmKm} Ом/км). Берите автомат на ступень ниже или замените кабель.`
+        : 'Сильно заниженный «ТУ-кабель»! Реальное сечение меньше заявленного более чем на 10% — берите автомат на ступень ниже или замените кабель.';
+  } else if (deviationPct < -3.5) {
     verdict = 'borderline';
     verdictText =
-      'Небольшое занижение (в пределах допусков по сопротивлению жилы ГОСТ 22483, если медь чистая). Не нагружайте линию на 100%.';
+      gostMaxR20OhmKm !== null
+        ? `На грани допуска ГОСТ 22483-2021: диаметр немного меньше номинала, но проходит по R₂₀ (≤ ${gostMaxR20OhmKm} Ом/км) только при высокой чистоте отожжённой меди (расчёт ≈ ${estimatedR20OhmKm.toFixed(2)} Ом/км). Не нагружайте линию на 100%.`
+        : 'Небольшое занижение (в пределах допусков по сопротивлению жилы ГОСТ 22483-2021, если медь чистая). Не нагружайте линию на 100%.';
   }
 
+  // Thresholds match exact minimum geometric area S = 17.241 / R20_max (ГОСТ 22483-2021)
   let maxSafeBreakerA = 6;
-  if (measuredSectionMm2 >= 14.5) maxSafeBreakerA = 63;
-  else if (measuredSectionMm2 >= 9.0) maxSafeBreakerA = 50;
-  else if (measuredSectionMm2 >= 5.4) maxSafeBreakerA = 32;
-  else if (measuredSectionMm2 >= 3.6) maxSafeBreakerA = 25;
-  else if (measuredSectionMm2 >= 2.2) maxSafeBreakerA = 16;
-  else if (measuredSectionMm2 >= 1.32) maxSafeBreakerA = 10;
+  if (measuredSectionMm2 >= 14.99) maxSafeBreakerA = 63;
+  else if (measuredSectionMm2 >= 9.42) maxSafeBreakerA = 50;
+  else if (measuredSectionMm2 >= 5.60) maxSafeBreakerA = 32;
+  else if (measuredSectionMm2 >= 3.74) maxSafeBreakerA = 25;
+  else if (measuredSectionMm2 >= 2.32) maxSafeBreakerA = 16;
+  else if (measuredSectionMm2 >= 1.42) maxSafeBreakerA = 10;
 
   return {
     measuredSectionMm2: Number(measuredSectionMm2.toFixed(2)),
     declaredSectionMm2,
     deviationPct: Number(deviationPct.toFixed(1)),
+    estimatedR20OhmKm: Number(estimatedR20OhmKm.toFixed(2)),
+    gostMaxR20OhmKm,
     verdict,
     verdictText,
     maxSafeBreakerA,
@@ -273,21 +299,21 @@ export function estimateEarthingByKettle(
   const deltaVoltageV = Math.max(0, safeULN - safeULPE);
   const estimatedResistanceOhm = loadCurrentA > 0 ? deltaVoltageV / loadCurrentA : 999;
 
-  // TT rule: Rz <= 50V / 0.03A = 1666 Ohm (with 300mA selective: <= 166 Ohm), PUE re-earthing <= 30 Ohm, 3F <= 4 Ohm
+  // TT rule: Rа × IΔn ≤ 50 V (ГОСТ Р 50571.4.41-2022 п. 411.5.3; for 300 mA S: ≤ 166 Ω), ПУЭ 1.7.103 re-earthing ≤ 30 Ω
   const maxAllowedForTt30MaOhm = 166; // conservative for 300mA S upstream
 
   let status: EarthingCheckResult['status'] = 'good';
   let verdict =
-    'Контур показывает отличное низкое сопротивление (ориентировочно ≤ 10 Ом) — подходит и для повторного заземления, и для TT.';
+    'Контур показывает отличное низкое сопротивление (ориентировочно ≤ 10 Ом) — подходит и для повторного заземления ВЛ (ПУЭ 1.7.103 ≤ 30 Ом), и для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3: Rа × IΔn ≤ 50 В).';
 
   if (estimatedResistanceOhm > 30) {
     status = 'poor';
     verdict =
-      'Сопротивление контура слишком велико (> 30 Ом) — просадка напряжения заметная. Нужно добавить глубинные штыри, улучшить сварные/болтовые соединения или пролить влажный участок.';
+      'Сопротивление контура выше ориентира 30 Ом (ПУЭ 1.7.103) — просадка напряжения заметная. Для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3) при УЗО 300 мА S допускается Rа ≤ 166 Ом, но для надёжности и грозозащиты лучше добавить глубинные штыри или проверить соединения.';
   } else if (estimatedResistanceOhm > 10) {
     status = 'acceptable_tt';
     verdict =
-      'Приемлемо для повторного заземления ВЛ (норма ПУЭ ≤ 30 Ом) и схемы TT с УЗО 30/300 мА, но для уверенного запаса лучше усилить контур.';
+      'Приемлемо для повторного заземления ВЛ (норма ПУЭ 1.7.103 ≤ 30 Ом) и схемы TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3: Rа × IΔn ≤ 50 В), но для уверенного запаса лучше усилить контур.';
   }
 
   return {

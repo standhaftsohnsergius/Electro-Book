@@ -162,7 +162,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 1.5,
     diameterGost: '1,38 мм',
-    minDiameterGost: '≥ 1,32 мм',
+    minDiameterGost: '≥ 1,35 мм (≤12,1 Ом/км)',
     maxBreakerA: 10,
     recommendedCurve: 'B10 / C10',
     maxPower1F: '2,3 кВт',
@@ -175,7 +175,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 2.5,
     diameterGost: '1,78 мм',
-    minDiameterGost: '≥ 1,70 мм',
+    minDiameterGost: '≥ 1,72 мм (≤7,41 Ом/км)',
     maxBreakerA: 16,
     recommendedCurve: 'B16 / C16',
     maxPower1F: '3,6 кВт',
@@ -188,7 +188,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 4,
     diameterGost: '2,26 мм',
-    minDiameterGost: '≥ 2,15 мм',
+    minDiameterGost: '≥ 2,18 мм (≤4,61 Ом/км)',
     maxBreakerA: 25,
     recommendedCurve: 'B25 / C25',
     maxPower1F: '5,7 кВт',
@@ -201,7 +201,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 6,
     diameterGost: '2,76 мм',
-    minDiameterGost: '≥ 2,65 мм',
+    minDiameterGost: '≥ 2,67 мм (≤3,08 Ом/км)',
     maxBreakerA: 32,
     recommendedCurve: 'B32 / C32',
     maxPower1F: '7,3 кВт',
@@ -214,7 +214,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 10,
     diameterGost: '3,57 мм',
-    minDiameterGost: '≥ 3,42 мм',
+    minDiameterGost: '≥ 3,46 мм (≤1,83 Ом/км)',
     maxBreakerA: 50,
     recommendedCurve: 'C40 / C50',
     maxPower1F: '11,5 кВт',
@@ -227,7 +227,7 @@ export const CABLE_TABLE: CableTableRow[] = [
   {
     section: 16,
     diameterGost: '4,51 мм',
-    minDiameterGost: '≥ 4,35 мм',
+    minDiameterGost: '≥ 4,37 мм (≤1,15 Ом/км)',
     maxBreakerA: 63,
     recommendedCurve: 'C63',
     maxPower1F: '14,5 кВт',
@@ -278,9 +278,9 @@ export const WIRE_COLORS: WireColorRow[] = [
   {
     conductor: 'PEN (Совмещённый)',
     meaning: 'Ввод до точки разделения (сечение ≥10 мм² Cu или ≥16 мм² Al)',
-    colorName: 'Жёлто-зелёный с синими метками на концах',
+    colorName: 'Жёлто-зелёный с синими метками на концах (либо синий с жёлто-зелёными метками)',
     cssColor: 'linear-gradient(90deg, #1b65b8 0 22%, #1d8a4b 22% 50%, #eab308 50% 78%, #1b65b8 78% 100%)',
-    standard: 'ПУЭ 1.7.131 / ГОСТ 33542',
+    standard: 'ГОСТ 33542-2015 п. 6.2.4 / ПУЭ 1.7.131',
   },
 ];
 
@@ -288,8 +288,8 @@ export const CABLE_TYPES_GUIDE = [
   {
     mark: 'ВВГнг(А)-LS (круглый/плоский)',
     where: 'Основная скрытая и открытая проводка внутри дома и квартиры',
-    pros: 'Не распространяет горение при групповой прокладке, низкое дымо- и газовыделение (LS). Берите строго по ГОСТ 31996-2012.',
-    warning: 'Проверяйте сечение жилы штангенциркулем — «ТУ-кабели» часто занижены на 20–30%.',
+    pros: 'Не распространяет горение при групповой прокладке, низкое дымо- и газовыделение (LS). По ГОСТ 31565-2012 (табл. 2) для жилых помещений обязателен индекс нг(А)-LS (для детских и спальных учреждений — нг(А)-LSLTx). Конструкция и токи — ГОСТ 31996-2012.',
+    warning: 'ГОСТ 22483-2021 нормирует не геометрический диаметр, а сопротивление жилы R₂₀ (Ом/км) — замер штангенциркулем помогает сразу отсеять грубый «ТУ-фальсификат» (см. калькулятор ГОСТ / ТУ).',
   },
   {
     mark: 'ВБШвнг(А)-LS / АВБШв',

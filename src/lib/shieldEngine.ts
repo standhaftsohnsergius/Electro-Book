@@ -144,7 +144,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
           title: 'В системе TT вводной рубильник должен разрывать ноль',
           detail: `Сейчас выбран ${mainSwitch.poles}P рубильник. В схеме TT рабочий ноль N нужно отключать вместе с фазами (4P для 3Ф или 2P для 1Ф).`,
           moduleId: mainSwitch.id,
-          ruleRef: 'ПУЭ 1.7.145 / TT',
+          ruleRef: 'ГОСТ Р 50571.5.53 / ПУЭ 1.7.145',
         });
       }
     }
@@ -222,7 +222,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
           title: `Кабель ${mod.cableSection} мм² не защищён автоматом ${mod.ratedCurrent} А («${mod.label}»)`,
           detail: `Для медного кабеля ${mod.cableSection} мм² максимальный допустимый номинал автомата — ${maxA} А! Иначе при перегрузке изоляция расплавится раньше, чем отключится автомат.`,
           moduleId: mod.id,
-          ruleRef: 'ПУЭ табл. 1.3.4 / ГОСТ',
+          ruleRef: 'ГОСТ Р 50571.4.43 / ГОСТ 31996',
         });
       }
     }
@@ -435,7 +435,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
           ? 'Влажная зона (ванная, бойлер, улица) ОБЯЗАТЕЛЬНО должна быть защищена УЗО ≤30 мА (оптимально 10 мА)!'
           : 'Привяжите автомат к групповому УЗО 30 мА в инспекторе или замените на дифавтомат (исключение допустимо только для слаботочки/ОПС и цепей автоматики).',
         moduleId: mcb.id,
-        ruleRef: 'ПУЭ 7.1.71',
+        ruleRef: 'ГОСТ Р 50571.4.41-2022 / ГОСТ Р 50571.7.701-2024',
       });
     } else if (mcb.isWetZone && (parentRcd.rcdLeakageMa ?? 30) > 30) {
       findings.push({
@@ -444,7 +444,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
         title: `Влажная линия «${mcb.label}» защищена только противопожарным УЗО (>30 мА)`,
         detail: 'Для защиты людей требуется УЗО не более 30 мА (а для санузлов и мокрых зон рекомендуется 10 мА).',
         moduleId: mcb.id,
-        ruleRef: 'ПУЭ 7.1.82',
+        ruleRef: 'ГОСТ Р 50571.4.41-2022 / ГОСТ Р 50571.7.701-2024',
       });
     }
   }
@@ -459,7 +459,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
         severity: 'error',
         title: 'В схеме заземления TT обязательна двухступенчатая дифзащита',
         detail: 'При TT ток замыкания на землю слишком мал для автомата. Обязательно наличие вводного селективного УЗО 100/300 мА (S) (в ЩУ на столбе или на вводе) И групповых УЗО/дифов 30/10 мА.',
-        ruleRef: 'ПУЭ 1.7.59 / TT',
+        ruleRef: 'ГОСТ Р 50571.4.41-2022 п. 411.5.3 / ПУЭ 1.7.59',
       });
     } else {
       findings.push({
@@ -570,13 +570,17 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 8. SPD safety note
   const spds = shield.modules.filter((m) => m.kind === 'spd');
   if (spds.length > 0) {
+    const schemeHint =
+      shield.earthing === 'TT'
+        ? 'Для системы TT используйте строго схему 3+1 (3Ф) / 1+1 (1Ф) с разрядником N–PE.'
+        : 'Для системы TN-C-S / TN-S используйте схему 4+0 (3Ф) / 3+0.';
     findings.push({
       id: 'spd-reminder',
       severity: 'warning',
-      title: 'Установлен УЗИП / ОПН — проверьте защиту и контур',
-      detail: 'Перед УЗИП обязательны плавкие предохранители gG по паспорту (если ввод >25–63 А по инструкции), качественный контур заземления и короткие провода подключения (≤0,5 м).',
+      title: 'Установлен УЗИП / ОПН — проверьте схему, защиту и контур',
+      detail: `${schemeHint} Перед УЗИП обязательны плавкие предохранители gG по паспорту, качественный контур заземления и короткие провода подключения (≤0,5 м).`,
       moduleId: spds[0].id,
-      ruleRef: 'ГОСТ Р 50571.5.53',
+      ruleRef: 'ГОСТ Р 50571.5.53-2013 разд. 534',
     });
   }
 

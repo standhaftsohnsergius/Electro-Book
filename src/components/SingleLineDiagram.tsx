@@ -140,7 +140,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
         <div>
           <h2 className="card-title">Однолинейная электрическая схема (ГОСТ)</h2>
           <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)', marginTop: 4 }}>
-            Генерируется автоматически из вашей сборки. Можно скачать как векторный SVG (для CAD/редакторов) или распечатать на A4.
+            Генерируется автоматически из вашей сборки (буквенно-цифровые коды по ГОСТ 2.710-81 / ГОСТ 2.755-87). Можно скачать как векторный SVG или распечатать на A4.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

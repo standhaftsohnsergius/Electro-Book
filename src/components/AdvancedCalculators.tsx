@@ -132,7 +132,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
     { label: 'UTP Cat6 (Ø ~6 мм)', outerDiameterMm: 6, count: 0 },
   ]);
   const [ltArea, setLtArea] = useState(18);
-  const [ltLux, setLtLux] = useState(250);
+  const [ltLux, setLtLux] = useState(150);
   const [ltLm, setLtLm] = useState(650);
   const [ltLedW, setLtLedW] = useState(72);
 
@@ -555,6 +555,14 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             {scRes.curveCOk ? <CheckCircle2 size={18} className="callout-icon" /> : <AlertTriangle size={18} className="callout-icon" />}
             <div>{scRes.recommendation}</div>
           </div>
+
+          <div className="callout info">
+            <div style={{ fontSize: '0.82rem' }}>
+              Расчёт ориентирован на методику <strong>ГОСТ Р 50571.16 / МЭК 60909-0</strong> (минимальный ток 1Ф КЗ при{' '}
+              <code>c_min = 0,95</code> и нагретых жилах); пороги мгновенного расцепления <strong>5 / 10 / 20 × In</strong> — по{' '}
+              <strong>ГОСТ IEC 60898-1-2020</strong> (с запасом ×1,15).
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -623,13 +631,13 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             <input type="number" min="2" max="150" className="input mono" value={ltArea} onChange={(e) => setLtArea(Number(e.target.value) || 10)} />
           </div>
           <div className="field">
-            <label>Норма освещённости (лк)</label>
+            <label>Норма освещённости (СП 52.13330.2016 / СанПиН)</label>
             <select className="select mono" value={ltLux} onChange={(e) => setLtLux(Number(e.target.value))}>
-              <option value={100}>100 лк (коридор / кладовая)</option>
-              <option value={150}>150 лк (спальня / гостиная)</option>
-              <option value={250}>250 лк (кухня / ванная)</option>
-              <option value={350}>350 лк (кабинет / детская)</option>
-              <option value={450}>450 лк (мастерская / верстак)</option>
+              <option value={50}>50 лк (коридор, санузел, кладовая — мин. норма СП 52)</option>
+              <option value={150}>150 лк (гостиная, спальня, кухня — норма СП 52)</option>
+              <option value={200}>200 лк (детская комната — норма СП 52)</option>
+              <option value={300}>300 лк (кабинет, библиотека, рабочая зона — норма СП 52)</option>
+              <option value={500}>500 лк (мастерская, верстак, точные работы)</option>
             </select>
           </div>
           <div className="field">

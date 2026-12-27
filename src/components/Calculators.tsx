@@ -307,8 +307,9 @@ export function Calculators() {
               <div className="field">
                 <label>Допустимое падение ΔU</label>
                 <select className="select mono" value={maxDropPct} onChange={(e) => setMaxDropPct(Number(e.target.value))}>
-                  <option value={3}>≤ 3% (освещение)</option>
-                  <option value={5}>≤ 5% (розетки / силовые)</option>
+                  <option value={3}>≤ 3% (освещение — ГОСТ / СП 256)</option>
+                  <option value={4}>≤ 4% (силовые от ВРУ — СП 256 п. 8.23)</option>
+                  <option value={5}>≤ 5% (розетки / прочие — ГОСТ Р 50571.5.52)</option>
                 </select>
               </div>
               <div className="field full">
@@ -361,6 +362,15 @@ export function Calculators() {
               </div>
             </div>
 
+            <div className="callout info">
+              <div style={{ fontSize: '0.82rem' }}>
+                <strong>Почему на 2,5 мм² Cu ставят АВ ≤ 16 А, хотя длительный ток кабеля 21–27 А?</strong>{' '}
+                По <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> и <strong>ГОСТ IEC 60898-1-2020</strong> тепловой расцепитель автомата
+                обязан отключиться за 1 час только при токе <strong>I₂ = 1,45 × In</strong> (для 16 А это <strong>23,2 А</strong> — на грани
+                скрытой прокладки 21 А). Плюс бытовые розетки по <strong>ГОСТ IEC 60884-1</strong> рассчитаны максимум на 16 А.
+              </div>
+            </div>
+
             {!cableRes.dropOk && (
               <div className="callout warn">
                 <AlertTriangle size={18} className="callout-icon" />
@@ -375,10 +385,10 @@ export function Calculators() {
       {tab === 'diameter' && (
         <div className="calc-grid">
           <div className="card">
-            <h2 className="card-title" style={{ marginBottom: 12 }}>Проверка «честного» сечения жилы</h2>
+            <h2 className="card-title" style={{ marginBottom: 12 }}>Проверка «честного» сечения жилы (ГОСТ 22483-2021)</h2>
             <p style={{ fontSize: '0.86rem', color: 'var(--ink-secondary)', marginBottom: 14 }}>
-              Замерьте диаметр голой медной моножилы штангенциркулем или микрометром — формула{' '}
-              <code className="mono">S = π · d² / 4</code> сразу покажет, не продали ли вам заниженный «ТУ-кабель».
+              <strong>ГОСТ 22483-2021</strong> нормирует не геометрический диаметр, а электрическое сопротивление жилы <strong>R₂₀</strong> при 20 °C (Ом/км).
+              Замер голой медной моножилы штангенциркулем (<code className="mono">S = π · d² / 4</code>) сразу отсекает заведомо заниженный «ТУ-фальсификат».
             </p>
             <div className="inspector-fields">
               <div className="field">
@@ -407,6 +417,7 @@ export function Calculators() {
 
             <div style={{ marginTop: 14, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-sm" onClick={() => { setDeclaredSection(2.5); setMeasuredDiameter(1.78); }}>Честный ГОСТ 2,5 (Ø 1,78)</button>
+              <button type="button" className="btn btn-sm" onClick={() => { setDeclaredSection(2.5); setMeasuredDiameter(1.74); }}>На грани 2,5 (Ø 1,74)</button>
               <button type="button" className="btn btn-sm" onClick={() => { setDeclaredSection(2.5); setMeasuredDiameter(1.52); }}>«ТУ-обман» 2,5 (Ø 1,52)</button>
               <button type="button" className="btn btn-sm" onClick={() => { setDeclaredSection(1.5); setMeasuredDiameter(1.38); }}>Честный ГОСТ 1,5 (Ø 1,38)</button>
             </div>
@@ -429,6 +440,16 @@ export function Calculators() {
                 <div className="result-kpi">
                   <div className="result-kpi-label">Безопасный автомат</div>
                   <div className="result-kpi-value">≤ {wireRes.maxSafeBreakerA} А</div>
+                </div>
+                <div className="result-kpi">
+                  <div className="result-kpi-label">Расчётное R₂₀ (чистая Cu)</div>
+                  <div className="result-kpi-value">≈ {wireRes.estimatedR20OhmKm} Ом/км</div>
+                </div>
+                <div className="result-kpi">
+                  <div className="result-kpi-label">Норма ГОСТ 22483-2021</div>
+                  <div className="result-kpi-value">
+                    {wireRes.gostMaxR20OhmKm !== null ? `≤ ${wireRes.gostMaxR20OhmKm} Ом/км` : '—'}
+                  </div>
                 </div>
               </div>
             </div>

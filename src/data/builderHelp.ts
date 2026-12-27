@@ -139,7 +139,7 @@ export const COMPACT_LEGEND_GROUPS: LegendGroup[] = [
 ];
 
 export const CALC_LEGEND_ITEMS: LegendEntry[] = [
-  { code: 'ΔU', meaning: 'падение напряжения (≤3% свет, ≤5% розетки)' },
+  { code: 'ΔU', meaning: 'падение напряжения (≤3% свет, ≤4% от ВРУ по СП 256, ≤5% по ГОСТ Р 50571.5.52)' },
   { code: 'cos φ', meaning: 'коэффициент мощности (1,0 ТЭН / 0,8 мотор)' },
   { code: 'In', meaning: 'номинальный ток автомата / УЗО, А' },
   { code: 'IΔn', meaning: 'дифференциальный ток утечки УЗО, мА' },
