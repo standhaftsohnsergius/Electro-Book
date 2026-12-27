@@ -3,6 +3,8 @@ import type { DinModule, ModuleKind, ShieldConfig } from '../types/electrical';
 export const SHIELD_PRESETS: ShieldConfig[] = [
   {
     id: 'preset-home-3f-15kw',
+    schemaVersion: 2,
+    purpose: 'distribution',
     name: 'Частный дом 3Ф 15 кВт (основной щит)',
     description:
       'Сбалансированный 3-фазный домашний щит на 54 модуля: вводной рубильник 4P, 3 однофазных реле напряжения, 3Ф энергомонитор для Умного дома, кросс-модуль, 3 групповых УЗО типа A, мокрый дифавтомат 10 мА, мастер-выключатель на тихом контакторе и неотключаемая группа.',
@@ -376,6 +378,8 @@ export const SHIELD_PRESETS: ShieldConfig[] = [
   },
   {
     id: 'preset-pole-3f-15kw',
+    schemaVersion: 2,
+    purpose: 'metering',
     name: 'Щит учёта на столбе (3Ф 15 кВт, 18 мод.)',
     description:
       'Типовой уличный ЩУ (IP54/IP66) для ввода 15 кВт (3×25 А): вводной автомат C25, 3-фазный счётчик, селективное противопожарное УЗО S 300 мА, УЗИП (с напоминанием о защите предохранителем) и клемма деления PEN.',
@@ -442,6 +446,8 @@ export const SHIELD_PRESETS: ShieldConfig[] = [
   },
   {
     id: 'preset-apt-1f-40a',
+    schemaVersion: 2,
+    purpose: 'distribution',
     name: 'Квартира 1Ф с электроплитой (ввод 50 А, 36 мод.)',
     description:
       'Классический надёжный однофазный щит квартиры по методике «УЗО тип A + автоматы кривой B»: вводной рубильник 63 А, реле напряжения 63 А, 2 групповых УЗО 63 А 30 мА, мокрый дифавтомат 10 мА и неотключаемая линия.',
@@ -692,6 +698,8 @@ export const SHIELD_PRESETS: ShieldConfig[] = [
   },
   {
     id: 'preset-garage-bath',
+    schemaVersion: 2,
+    purpose: 'distribution',
     name: 'Гараж / Баня / Мастерская (3Ф, 24 мод.)',
     description:
       'Компактный щит для хозпостройки или бани с 3-фазной силовой розеткой под станки, защитой влажной зоны 10 мА, освещением и уличной линией.',
@@ -823,6 +831,8 @@ export const SHIELD_PRESETS: ShieldConfig[] = [
   },
   {
     id: 'preset-empty',
+    schemaVersion: 2,
+    purpose: 'distribution',
     name: 'Пустой щит (с чистого листа)',
     description: 'Чистый шаблон на 36 модулей для проектирования собственного щита с нуля.',
     phases: 3,
@@ -1031,6 +1041,59 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
       modules: 2,
       ratedCurrent: 24,
       enabled: true,
+    }),
+  },
+  {
+    kind: 'priority_relay',
+    title: 'Реле приоритета (ОМ)',
+    meta: '2–3M · ОМ / РПН',
+    create: (id, railIndex, phases) => ({
+      id,
+      kind: 'priority_relay',
+      railIndex,
+      label: 'Реле приоритета',
+      phase: phases === 3 ? '3P' : 'L1',
+      poles: phases === 3 ? 3 : 1,
+      modules: phases === 3 ? 3 : 2,
+      ratedCurrent: 63,
+      enabled: true,
+      note: 'Отключает неприоритетные линии (бойлер, ТЭН, EV) при приближении к лимиту ввода',
+    }),
+  },
+  {
+    kind: 'dc_psu',
+    title: 'БП 12/24 В DC',
+    meta: '3M · 24 В 100 Вт',
+    create: (id, railIndex) => ({
+      id,
+      kind: 'dc_psu',
+      railIndex,
+      label: 'БП 24В (LED/Авт.)',
+      phase: 'L1',
+      poles: 2,
+      modules: 3,
+      ratedCurrent: 4,
+      dcOutputVolts: 24,
+      dcOutputWatts: 100,
+      enabled: true,
+      note: 'Питание 230 В защитить автоматом B2–B6; закладывать запас 25–30%',
+    }),
+  },
+  {
+    kind: 'ats',
+    title: 'Перекидной I-0-II / АВР',
+    meta: '4M · 63 А резерв',
+    create: (id, railIndex, phases) => ({
+      id,
+      kind: 'ats',
+      railIndex,
+      label: 'Резерв I-0-II',
+      phase: phases === 3 ? '3P' : 'L1',
+      poles: phases === 3 ? 4 : 2,
+      modules: phases === 3 ? 4 : 2,
+      ratedCurrent: 63,
+      enabled: true,
+      note: 'Переключение Сеть — 0 — Генератор/ИБП с обязательным разрывом нуля',
     }),
   },
 ];

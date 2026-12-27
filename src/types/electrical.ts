@@ -4,6 +4,10 @@ export type PhaseKind = 'L1' | 'L2' | 'L3' | '3P' | 'N';
 
 export type EarthingSystem = 'TN-C-S' | 'TT';
 
+export type ShieldPurpose = 'distribution' | 'metering';
+
+export type LoadPriority = 'critical' | 'normal' | 'non_priority';
+
 export type ModuleKind =
   | 'load_switch'      // Вводной рубильник (ВН)
   | 'mcb'              // Автоматический выключатель (АВ)
@@ -15,10 +19,13 @@ export type ModuleKind =
   | 'contactor'        // Контактор / промежуточное реле
   | 'smart_relay'      // Умное / импульсное реле / контроллер
   | 'cross_module'     // Кросс-модуль / распредблок
-  | 'terminals';       // Клеммный блок на DIN-рейку
+  | 'terminals'        // Клеммный блок на DIN-рейку
+  | 'priority_relay'   // Реле приоритета / ограничения мощности (ОМ / РПН)
+  | 'dc_psu'           // Блок питания 12/24 В DC на DIN-рейку
+  | 'ats';             // Перекидной рубильник I-0-II / блок АВР
 
 export type TripCurve = 'B' | 'C' | 'D';
-export type RcdType = 'A' | 'AC' | 'A-S' | 'AC-S' | 'F';
+export type RcdType = 'A' | 'AC' | 'A-S' | 'AC-S' | 'F' | 'B';
 export type RcdMechanism = 'electromechanical' | 'electronic';
 
 export interface DinModule {
@@ -42,12 +49,19 @@ export interface DinModule {
   isNonDisconnectable?: boolean; // Неотключаемая линия
   isLowVoltageOrSecurity?: boolean; // Слаботочка / ОПС (допускается без общего УЗО)
   isAutomationSupply?: boolean; // Питание автоматики / катушек
+  loadPriority?: LoadPriority;
+  supplyVoltage?: 230 | 400 | 24 | 12;
+  dcOutputVolts?: 12 | 24;
+  dcOutputWatts?: number;
+  room?: string; // Помещение / зона (для таблички на дверцу)
   enabled?: boolean; // Visual toggle simulation ON/OFF
   note?: string;
 }
 
 export interface ShieldConfig {
   id: string;
+  schemaVersion?: number;
+  purpose?: ShieldPurpose;
   name: string;
   description: string;
   phases: 1 | 3;

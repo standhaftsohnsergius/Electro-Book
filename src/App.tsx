@@ -1,31 +1,71 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   BookOpen,
   Calculator,
   Cpu,
   Home,
+  Moon,
   Stethoscope,
+  Sun,
   Wifi,
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { Calculators } from './components/Calculators';
-import { DiagnosticsSection } from './components/DiagnosticsSection';
-import { KnowledgeBase } from './components/KnowledgeBase';
-import { ShieldBuilder } from './components/ShieldBuilder';
-import { SmartHomeSection } from './components/SmartHomeSection';
 import type { AppTab } from './types/electrical';
 
+const KnowledgeBase = lazy(() =>
+  import('./components/KnowledgeBase').then((m) => ({ default: m.KnowledgeBase })),
+);
+const ShieldBuilder = lazy(() =>
+  import('./components/ShieldBuilder').then((m) => ({ default: m.ShieldBuilder })),
+);
+const Calculators = lazy(() =>
+  import('./components/Calculators').then((m) => ({ default: m.Calculators })),
+);
+const SmartHomeSection = lazy(() =>
+  import('./components/SmartHomeSection').then((m) => ({ default: m.SmartHomeSection })),
+);
+const DiagnosticsSection = lazy(() =>
+  import('./components/DiagnosticsSection').then((m) => ({ default: m.DiagnosticsSection })),
+);
+
 const VALID_TABS: AppTab[] = ['guide', 'builder', 'calculators', 'smarthome', 'diagnostics'];
+const THEME_STORAGE_KEY = 'electro-book:theme:v1';
+
+type ThemeMode = 'light' | 'dark';
 
 function readTabFromHash(): AppTab {
-  const hash = window.location.hash.replace(/^#/, '') as AppTab;
-  return VALID_TABS.includes(hash) ? hash : 'guide';
+  const cleanHash = window.location.hash.replace(/^#/, '').split('?')[0] as AppTab;
+  return VALID_TABS.includes(cleanHash) ? cleanHash : 'guide';
+}
+
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'light';
 }
 
 export function App() {
   const [tab, setTab] = useState<AppTab>(readTabFromHash);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0f1722' : '#1e2d3d');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   useEffect(() => {
     const onHashChange = () => setTab(readTabFromHash());
@@ -45,7 +85,7 @@ export function App() {
 
   const switchTab = (next: AppTab) => {
     setTab(next);
-    if (window.location.hash !== `#${next}`) {
+    if (window.location.hash.split('?')[0] !== `#${next}`) {
       window.history.replaceState(null, '', `#${next}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -109,6 +149,15 @@ export function App() {
           </nav>
 
           <div className="header-actions">
+            <button
+              type="button"
+              className="btn btn-icon btn-sm"
+              aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему (Щитовая)'}
+              title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема «Щитовая»'}
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
             <span className={`offline-badge ${isOnline ? '' : 'is-offline'}`} title="Приложение работает офлайн (PWA)">
               {isOnline ? <Wifi size={13} /> : <WifiOff size={13} />}
               {isOnline ? 'Офлайн PWA' : 'Офлайн'}
@@ -118,22 +167,30 @@ export function App() {
       </header>
 
       <main className="main-container">
-        {tab === 'guide' && (
-          <KnowledgeBase
-            onOpenBuilder={() => switchTab('builder')}
-            onOpenCalculators={() => switchTab('calculators')}
-          />
-        )}
-        {tab === 'builder' && <ShieldBuilder />}
-        {tab === 'calculators' && <Calculators />}
-        {tab === 'smarthome' && <SmartHomeSection />}
-        {tab === 'diagnostics' && <DiagnosticsSection />}
+        <Suspense
+          fallback={
+            <div className="card" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--ink-muted)' }}>
+              Загрузка раздела...
+            </div>
+          }
+        >
+          {tab === 'guide' && (
+            <KnowledgeBase
+              onOpenBuilder={() => switchTab('builder')}
+              onOpenCalculators={() => switchTab('calculators')}
+            />
+          )}
+          {tab === 'builder' && <ShieldBuilder />}
+          {tab === 'calculators' && <Calculators />}
+          {tab === 'smarthome' && <SmartHomeSection />}
+          {tab === 'diagnostics' && <DiagnosticsSection />}
+        </Suspense>
       </main>
 
       <footer className="site-footer no-print">
         <div className="footer-inner">
           <div>
-            <strong>Electro-Book</strong> · Персональный справочник по ПУЭ-7, ГОСТ 29322-2014 и ГОСТ 33542-2015.
+            <strong>Electro-Book v2.0</strong> · Персональный справочник по ПУЭ-7, ГОСТ 29322-2014 и ГОСТ 33542-2015.
             Всегда отключайте ввод и проверяйте отсутствие напряжения перед работами в щите!
           </div>
           <div>

@@ -28,6 +28,9 @@ export const MODULE_KIND_LABELS: Record<ModuleKind, string> = {
   smart_relay: 'Умное / имп. реле',
   cross_module: 'Кросс-модуль',
   terminals: 'Клеммы DIN',
+  priority_relay: 'Реле приоритета (ОМ)',
+  dc_psu: 'Блок питания DC',
+  ats: 'Перекидной I-0-II / АВР',
 };
 
 const STANDARD_ENCLOSURES = [12, 18, 24, 36, 54, 72, 96, 120, 144];
@@ -68,6 +71,12 @@ export function formatModuleCode(mod: DinModule): string {
       return `КРОСС ${mod.poles}×7`;
     case 'terminals':
       return `КЛЕММЫ ${mod.modules}M`;
+    case 'priority_relay':
+      return `ОМ ${mod.ratedCurrent}А`;
+    case 'dc_psu':
+      return `БП ${mod.dcOutputVolts ?? 24}В ${mod.dcOutputWatts ?? 100}Вт`;
+    case 'ats':
+      return `АВР/I-0-II ${mod.poles}P ${mod.ratedCurrent}А`;
   }
 }
 
@@ -141,11 +150,11 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     }
   }
 
-  // 3. Voltage relays check
+  // 3. Voltage relays check & explicit shield purpose
   const voltageRelays = shield.modules.filter((m) => m.kind === 'voltage_relay');
-  const isMeteringPoleOnly = shield.modules.some((m) => m.kind === 'meter' && m.label.toLowerCase().includes('счётчик')) && shield.modules.length <= 6;
+  const isMetering = (shield.purpose ?? (shield.id === 'preset-pole-3f-15kw' ? 'metering' : 'distribution')) === 'metering';
 
-  if (voltageRelays.length === 0 && !isMeteringPoleOnly) {
+  if (voltageRelays.length === 0 && !isMetering) {
     findings.push({
       id: 'no-voltage-relay',
       severity: 'warning',
@@ -153,7 +162,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
       detail: 'В жилых щитах реле напряжения (например, РН-263Т или УЗМ-51М) обязательно для защиты бытовой техники от перенапряжений и обрыва нейтрали.',
       ruleRef: 'Защита техники',
     });
-  } else if (shield.phases === 3 && voltageRelays.length === 1 && voltageRelays[0].poles >= 3) {
+  } else if (shield.phases === 3 && !isMetering && voltageRelays.length === 1 && voltageRelays[0].poles >= 3) {
     findings.push({
       id: `single-3p-vr-${voltageRelays[0].id}`,
       severity: 'warning',
@@ -164,6 +173,10 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     });
   } else if (voltageRelays.length > 0) {
     const underratedVr = voltageRelays.find((vr) => vr.ratedCurrent < shield.incomerRating);
+    const has3pVr = voltageRelays.some((vr) => vr.poles >= 3 || vr.phase === '3P');
+    const coveredPhases = new Set(voltageRelays.map((vr) => vr.phase));
+    const missingPhases = (['L1', 'L2', 'L3'] as const).filter((p) => !coveredPhases.has(p));
+
     if (underratedVr) {
       findings.push({
         id: `vr-underrated-${underratedVr.id}`,
@@ -173,13 +186,22 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
         moduleId: underratedVr.id,
         ruleRef: 'Номиналы',
       });
+    } else if (shield.phases === 3 && !isMetering && !has3pVr && missingPhases.length > 0) {
+      findings.push({
+        id: 'vr-partial-phases',
+        severity: 'warning',
+        title: `Реле напряжения не защищает фазы: ${missingPhases.join(', ')}`,
+        detail: `В 3-фазном щите однофазное РН установлено только на часть фаз. При обрыве нуля техника на ${missingPhases.join(', ')} останется без защиты — добавьте РН на эти фазы.`,
+        moduleId: voltageRelays[0].id,
+        ruleRef: 'Защита техники',
+      });
     } else {
       findings.push({
         id: 'vr-ok',
         severity: 'pass',
         title: 'Защита от перенапряжений установлена корректно',
-        detail: shield.phases === 3 && voltageRelays.length >= 3
-          ? 'Установлены раздельные однофазные реле напряжения по фазам — авария на одной фазе не погасит весь дом.'
+        detail: shield.phases === 3 && missingPhases.length === 0
+          ? 'Установлены раздельные однофазные реле напряжения на L1, L2 и L3 — авария на одной фазе не погасит весь дом.'
           : 'Техника защищена от обрыва нуля и скачков напряжения.',
       });
     }
@@ -215,26 +237,67 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     });
   }
 
-  // 5. RCD audit: protection by rating, phase mismatch, count of lines, type A vs AC, electronic
+  // 4b. Comprehensive phase consistency checks (1Ф shields, RCBOs, RCDs)
+  if (shield.phases === 1) {
+    for (const mod of shield.modules) {
+      if (mod.phase === 'L2' || mod.phase === 'L3' || mod.phase === '3P' || mod.poles >= 3) {
+        findings.push({
+          id: `single-phase-mismatch-${mod.id}`,
+          severity: 'error',
+          title: `Несовпадение фазности у «${mod.label}» в 1-фазном щите`,
+          detail: `Щит настроен как 1Ф (230 В), но модуль имеет фазу ${mod.phase} / ${mod.poles}P. Переведите его на L1 (1P/2P).`,
+          moduleId: mod.id,
+          ruleRef: 'Фазность',
+        });
+      }
+    }
+  }
+
+  // 5. RCD audit: per-phase protection for 4P RCDs, phase mismatch, count of lines, type A vs AC, electronic
   const rcds = shield.modules.filter((m) => m.kind === 'rcd');
   const rcbos = shield.modules.filter((m) => m.kind === 'rcbo');
   const rcdMap = new Map(rcds.map((r) => [r.id, r]));
 
   for (const rcd of rcds) {
     const children = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id);
-    const sumChildrenA = children.reduce((acc, c) => acc + c.ratedCurrent, 0);
+    const is4P = rcd.poles >= 3 || rcd.phase === '3P';
     const isSelectiveUpstream = (rcd.rcdLeakageMa ?? 30) >= 100;
 
-    // Rule 1: Protection by upstream incomer OR sum of downstream MCBs
+    // Rule 1: Protection by upstream incomer OR sum of downstream MCBs (per phase for 4P RCD!)
     const protectedByIncomer = shield.incomerRating <= rcd.ratedCurrent;
-    const protectedByDownstream = children.length > 0 && sumChildrenA <= rcd.ratedCurrent;
+    let protectedByDownstream = false;
+    let sumDetailText = '';
+
+    if (is4P) {
+      const perPhase = { L1: 0, L2: 0, L3: 0 };
+      for (const c of children) {
+        if (c.phase === '3P' || c.poles >= 3) {
+          perPhase.L1 += c.ratedCurrent;
+          perPhase.L2 += c.ratedCurrent;
+          perPhase.L3 += c.ratedCurrent;
+        } else if (c.phase === 'L2') {
+          perPhase.L2 += c.ratedCurrent;
+        } else if (c.phase === 'L3') {
+          perPhase.L3 += c.ratedCurrent;
+        } else {
+          perPhase.L1 += c.ratedCurrent;
+        }
+      }
+      const maxPhaseSum = Math.max(perPhase.L1, perPhase.L2, perPhase.L3);
+      protectedByDownstream = children.length > 0 && maxPhaseSum <= rcd.ratedCurrent;
+      sumDetailText = `максимум по фазе ${maxPhaseSum} А (L1: ${perPhase.L1} А, L2: ${perPhase.L2} А, L3: ${perPhase.L3} А)`;
+    } else {
+      const sumChildrenA = children.reduce((acc, c) => acc + c.ratedCurrent, 0);
+      protectedByDownstream = children.length > 0 && sumChildrenA <= rcd.ratedCurrent;
+      sumDetailText = `сумма нижестоящих автоматов ${sumChildrenA} А`;
+    }
 
     if (!protectedByIncomer && !protectedByDownstream && !isSelectiveUpstream) {
       findings.push({
         id: `rcd-unprotected-${rcd.id}`,
         severity: 'error',
         title: `УЗО «${rcd.label}» (${rcd.ratedCurrent} А) не защищено от сверхтока!`,
-        detail: `Вводной автомат (${shield.incomerRating} А) больше номинала УЗО (${rcd.ratedCurrent} А), а сумма нижестоящих автоматов (${sumChildrenA} А) также превышает ${rcd.ratedCurrent} А. Поставьте УЗО на ${Math.max(shield.incomerRating, 40)} А (или 63 А) либо разгрузите группу.`,
+        detail: `Вводной автомат (${shield.incomerRating} А) больше номинала УЗО (${rcd.ratedCurrent} А), а ${sumDetailText} также превышает ${rcd.ratedCurrent} А. Поставьте УЗО на ${Math.max(shield.incomerRating, 40)} А (или 63 А) либо разгрузите группу.`,
         moduleId: rcd.id,
         ruleRef: 'Правило УЗО №1',
       });
@@ -249,10 +312,28 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
       });
     }
 
-    // Rule 2: Phase mismatch between 2P RCD and its MCBs
-    if (rcd.poles === 2 && rcd.phase !== '3P') {
+    // Rule 2: Phase mismatch on 2P and 4P RCDs
+    if (rcd.poles === 2 && rcd.phase === '3P') {
+      findings.push({
+        id: `rcd-2p-3p-mismatch-${rcd.id}`,
+        severity: 'error',
+        title: `2-полюсное УЗО «${rcd.label}» не может быть трёхфазным (3P)`,
+        detail: 'Укажите конкретную фазу L1, L2 или L3 для 2P УЗО либо замените аппарат на 4P.',
+        moduleId: rcd.id,
+        ruleRef: 'Правило УЗО №2',
+      });
+    } else if (rcd.poles >= 3 && rcd.phase !== '3P') {
+      findings.push({
+        id: `rcd-4p-phase-mismatch-${rcd.id}`,
+        severity: 'error',
+        title: `4-полюсное УЗО «${rcd.label}» должно иметь фазу 3P`,
+        detail: `Сейчас выбрана фаза ${rcd.phase}. Для 3/4-полюсного УЗО выберите «3P (L1+L2+L3)».`,
+        moduleId: rcd.id,
+        ruleRef: 'Правило УЗО №2',
+      });
+    } else if (rcd.poles === 2 && rcd.phase !== '3P') {
       for (const child of children) {
-        if (child.phase !== rcd.phase) {
+        if (child.phase !== rcd.phase || child.poles >= 3) {
           findings.push({
             id: `rcd-phase-mismatch-${child.id}`,
             severity: 'error',
@@ -311,8 +392,18 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     }
   }
 
-  // Check RCBOs for type AC / electronic
+  // Check RCBOs for phase mismatch, type AC / electronic
   for (const rcbo of rcbos) {
+    if ((rcbo.poles <= 2 && rcbo.phase === '3P') || (rcbo.poles >= 3 && rcbo.phase !== '3P')) {
+      findings.push({
+        id: `rcbo-phase-mismatch-${rcbo.id}`,
+        severity: 'error',
+        title: `Несовпадение полюсов и фазы у дифавтомата «${rcbo.label}» (${rcbo.poles}P / ${rcbo.phase})`,
+        detail: 'Для 1–2P дифавтомата укажите фазу L1/L2/L3; для 3–4P — выберите 3P.',
+        moduleId: rcbo.id,
+        ruleRef: 'Правило УЗО №2',
+      });
+    }
     if (rcbo.rcdMechanism === 'electronic' && voltageRelays.length === 0) {
       findings.push({
         id: `rcbo-elec-${rcbo.id}`,
@@ -327,8 +418,10 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 6. Unprotected outgoing MCBs & Wet zone check
   const mcbs = shield.modules.filter((m) => m.kind === 'mcb');
   for (const mcb of mcbs) {
-    // Skip main incomer breaker in pole shield
-    if (isMeteringPoleOnly && mcb.poles >= 3) continue;
+    // Skip main incomer breaker in metering shield
+    if (isMetering && mcb.poles >= 3) continue;
+    // Skip low-voltage 12/24V DC lines (fed from DC PSU, no AC RCD needed on secondary side)
+    if (mcb.supplyVoltage === 12 || mcb.supplyVoltage === 24) continue;
     const parentRcd = mcb.parentRcdId ? rcdMap.get(mcb.parentRcdId) : undefined;
     if (!parentRcd) {
       if (mcb.isLowVoltageOrSecurity || mcb.isAutomationSupply) {
@@ -357,7 +450,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   }
 
   // 7. TT two-stage RCD check
-  if (shield.earthing === 'TT' && !isMeteringPoleOnly) {
+  if (shield.earthing === 'TT' && !isMetering) {
     const hasSelective = rcds.some((r) => (r.rcdLeakageMa ?? 30) >= 100 && (r.rcdType === 'A-S' || r.rcdType === 'AC-S'));
     const has30or10 = rcds.some((r) => (r.rcdLeakageMa ?? 30) <= 30) || rcbos.length > 0;
     if (!hasSelective || !has30or10) {
@@ -378,6 +471,102 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     }
   }
 
+  // 7b. ATS / Changeover switch audit
+  const atsSwitches = shield.modules.filter((m) => m.kind === 'ats');
+  for (const ats of atsSwitches) {
+    if (ats.ratedCurrent < shield.incomerRating) {
+      findings.push({
+        id: `ats-underrated-${ats.id}`,
+        severity: 'error',
+        title: `Перекидной рубильник «${ats.label}» слабее вводного автомата`,
+        detail: `Номинал ${ats.ratedCurrent} А меньше ввода ${shield.incomerRating} А. Выберите I-0-II / АВР минимум на ${Math.max(40, shield.incomerRating)} А.`,
+        moduleId: ats.id,
+        ruleRef: 'Резервное питание',
+      });
+    }
+    const needsNBreak = (shield.phases === 3 && ats.poles < 4) || (shield.phases === 1 && ats.poles < 2);
+    if (needsNBreak) {
+      findings.push({
+        id: `ats-no-neutral-${ats.id}`,
+        severity: shield.earthing === 'TT' ? 'error' : 'warning',
+        title: `Перекидной рубильник «${ats.label}» не разрывает рабочий ноль N`,
+        detail: 'При подключении генератора/ИБП обязательно разрывать не только фазы, но и нейтраль (4P для 3Ф или 2P для 1Ф), чтобы избежать опасного обратного потенциала.',
+        moduleId: ats.id,
+        ruleRef: 'ПУЭ 1.7.145 / Генератор',
+      });
+    }
+  }
+
+  // 7c. Priority relay (ОМ / РПН) audit
+  const priorityRelays = shield.modules.filter((m) => m.kind === 'priority_relay');
+  const nonPriorityLines = outgoingLines.filter((m) => m.loadPriority === 'non_priority');
+  const hasContactor = shield.modules.some((m) => m.kind === 'contactor');
+  if (priorityRelays.length > 0) {
+    if (nonPriorityLines.length === 0) {
+      findings.push({
+        id: 'priority-no-lines',
+        severity: 'warning',
+        title: 'Установлено реле приоритета, но не помечены неприоритетные линии',
+        detail: 'В инспекторе линий задайте «Приоритет → Неприоритетная (под ОМ)» для бойлера, конвекторов или EV-зарядки.',
+        moduleId: priorityRelays[0].id,
+        ruleRef: 'Ограничение мощности',
+      });
+    } else {
+      const shedKw = Number(nonPriorityLines.reduce((acc, m) => acc + (m.powerKw ?? 0), 0).toFixed(2));
+      const shedA = Math.round((shedKw * 1000) / 230);
+      findings.push({
+        id: 'priority-ok',
+        severity: 'pass',
+        title: `Реле приоритета: можно разгрузить до ${shedKw} кВт (~${shedA} А)`,
+        detail: `Отключаемых неприоритетных линий: ${nonPriorityLines.length} шт. (${nonPriorityLines.map((l) => l.label).join(', ')}).`,
+      });
+      if (shedA > 16 && !hasContactor) {
+        findings.push({
+          id: 'priority-needs-contactor',
+          severity: 'warning',
+          title: 'Для разгрузки неприоритетных линий (>16 А) нужен контактор',
+          detail: 'Встроенные контакты реле приоритета обычно рассчитаны на 8–16 А — коммутируйте мощную группу через модульный контактор.',
+          moduleId: priorityRelays[0].id,
+          ruleRef: 'Узел №8',
+        });
+      }
+    }
+  }
+
+  // 7d. DC 12/24V PSU audit
+  const dcPsus = shield.modules.filter((m) => m.kind === 'dc_psu');
+  const dcLoads = outgoingLines.filter((m) => m.supplyVoltage === 12 || m.supplyVoltage === 24);
+  if (dcLoads.length > 0) {
+    const totalDcLoadW = Math.round(dcLoads.reduce((acc, m) => acc + (m.powerKw ?? 0) * 1000, 0));
+    const totalPsuWatts = dcPsus.reduce((acc, p) => acc + (p.dcOutputWatts ?? 100), 0);
+    if (dcPsus.length === 0) {
+      findings.push({
+        id: 'dc-no-psu',
+        severity: 'error',
+        title: `Есть линии 12/24 В DC (${totalDcLoadW} Вт), но нет блока питания`,
+        detail: 'Добавьте модуль «БП 12/24 В DC» с запасом мощности ≥25% от суммарной нагрузки LED/автоматики.',
+        moduleId: dcLoads[0].id,
+        ruleRef: 'Цепи 12/24 В',
+      });
+    } else if (totalDcLoadW * 1.25 > totalPsuWatts) {
+      findings.push({
+        id: 'dc-psu-overload',
+        severity: totalDcLoadW > totalPsuWatts ? 'error' : 'warning',
+        title: `Недостаточный запас мощности БП DC (${totalPsuWatts} Вт при нагрузке ${totalDcLoadW} Вт)`,
+        detail: `С рекомендуемым запасом +25% нужен блок питания не менее ${Math.ceil(totalDcLoadW * 1.25)} Вт, иначе БП будет перегреваться.`,
+        moduleId: dcPsus[0].id,
+        ruleRef: 'Цепи 12/24 В',
+      });
+    } else {
+      findings.push({
+        id: 'dc-psu-ok',
+        severity: 'pass',
+        title: `Блок питания DC подобран с запасом (${totalDcLoadW} / ${totalPsuWatts} Вт)`,
+        detail: 'Нагрузка линий 12/24 В укладывается в мощность БП с резервом ≥25%.',
+      });
+    }
+  }
+
   // 8. SPD safety note
   const spds = shield.modules.filter((m) => m.kind === 'spd');
   if (spds.length > 0) {
@@ -392,7 +581,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   }
 
   // 9. Automation control protection
-  const hasAutomation = shield.modules.some((m) => m.kind === 'contactor' || m.kind === 'smart_relay');
+  const hasAutomation = shield.modules.some((m) => m.kind === 'contactor' || m.kind === 'smart_relay' || m.kind === 'priority_relay');
   const hasAutomationBreaker = shield.modules.some(
     (m) => m.kind === 'mcb' && (m.isAutomationSupply || m.ratedCurrent <= 6),
   );

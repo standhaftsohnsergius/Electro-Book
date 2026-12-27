@@ -361,4 +361,28 @@ export const KB_CHAPTERS: KbChapter[] = [
     shortTitle: 'Производители и серии',
     keywords: 'abb hager legrand schneider systeme electric city9 iek armat chint ekf averes новатек рн-263т меандр узм rbuz shelly wiren board',
   },
+  {
+    id: 'crimping',
+    title: 'Обжим НШВИ, гильзы ГМЛ и соединения',
+    shortTitle: 'Обжим и соединения',
+    keywords: 'обжим ншви ншви2 гмл гам wago ваго пресс-клещи термоусадка пайка пугв распредкоробка алюминий медь',
+  },
+  {
+    id: 'glossary',
+    title: 'Глоссарий терминов и маркировок',
+    shortTitle: 'Глоссарий (A–Я)',
+    keywords: 'словарь термины аббревиатуры ав вдт авдт втх гзш суп кс пен ткз узип cos φ',
+  },
+  {
+    id: 'quiz',
+    title: 'Тренажёр: карточки и тест',
+    shortTitle: 'Карточки и тест',
+    keywords: 'проверка знаний тренажёр тест карточки вопросы самопроверка экзамен',
+  },
+  {
+    id: 'sources',
+    title: 'Источники и нормативы',
+    shortTitle: 'Источники и ГОСТы',
+    keywords: 'источники cs-cs.net пуэ гост 29322 31996 33542 50571 сп 256 ссылки нормативы',
+  },
 ];

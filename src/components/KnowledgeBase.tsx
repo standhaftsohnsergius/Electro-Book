@@ -24,6 +24,13 @@ import {
   EarthingSystemDiagram,
   RcdWiringRulesDiagram,
 } from './diagrams/ElectricalDiagrams';
+import {
+  AluminumVsCopperTable,
+  CrimpingChapter,
+  GlossaryChapter,
+  QuizChapter,
+  SourcesChapter,
+} from './KbExtraChapters';
 
 interface KnowledgeBaseProps {
   onOpenBuilder: () => void;
@@ -532,6 +539,8 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                   ))}
                 </div>
               </div>
+
+              <AluminumVsCopperTable />
             </>
           )}
 
@@ -695,6 +704,14 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
               </div>
             </div>
           )}
+
+          {effectiveChapter === 'crimping' && <CrimpingChapter />}
+
+          {effectiveChapter === 'glossary' && <GlossaryChapter />}
+
+          {effectiveChapter === 'quiz' && <QuizChapter />}
+
+          {effectiveChapter === 'sources' && <SourcesChapter />}
         </div>
       </div>
     </div>

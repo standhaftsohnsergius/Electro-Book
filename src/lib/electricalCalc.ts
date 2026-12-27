@@ -191,8 +191,28 @@ export function evaluateRcdProtection(
   rcdA: number,
   downstreamBreakers: number[],
   rcdLeakageMa: 10 | 30 | 100 | 300,
+  polesMode: '2P' | '4P' = '2P',
+  downstreamPhases?: ('L1' | 'L2' | 'L3' | '3P')[],
 ): RcdCheckResult {
-  const sumDownstreamA = downstreamBreakers.reduce((a, b) => a + b, 0);
+  let sumDownstreamA = downstreamBreakers.reduce((a, b) => a + b, 0);
+  let phaseDetail = '';
+
+  if (polesMode === '4P') {
+    const perPhase = { L1: 0, L2: 0, L3: 0 };
+    downstreamBreakers.forEach((amp, idx) => {
+      const ph = downstreamPhases?.[idx] ?? (idx % 3 === 0 ? 'L1' : idx % 3 === 1 ? 'L2' : 'L3');
+      if (ph === '3P') {
+        perPhase.L1 += amp;
+        perPhase.L2 += amp;
+        perPhase.L3 += amp;
+      } else {
+        perPhase[ph] += amp;
+      }
+    });
+    sumDownstreamA = Math.max(perPhase.L1, perPhase.L2, perPhase.L3);
+    phaseDetail = ` (макс. на фазу: L1=${perPhase.L1} А, L2=${perPhase.L2} А, L3=${perPhase.L3} А)`;
+  }
+
   const byIncomer = incomerA <= rcdA;
   const bySum = downstreamBreakers.length > 0 && sumDownstreamA <= rcdA;
 
@@ -215,11 +235,11 @@ export function evaluateRcdProtection(
 
   let explanation = '';
   if (byIncomer) {
-    explanation = `УЗО (${rcdA} А) полностью защищено вводным автоматом (${incomerA} А ≤ ${rcdA} А): сумма нижестоящих автоматов (${sumDownstreamA} А) не опасна для контактов УЗО.`;
+    explanation = `УЗО (${rcdA} А, ${polesMode}) полностью защищено вводным автоматом (${incomerA} А ≤ ${rcdA} А): нагрузка нижестоящих автоматов ${sumDownstreamA} А${phaseDetail} не опасна для контактов УЗО.`;
   } else if (bySum) {
-    explanation = `Вводной автомат (${incomerA} А) больше УЗО (${rcdA} А), но сумма нижестоящих автоматов (${sumDownstreamA} А ≤ ${rcdA} А) защищает УЗО от перегрузки.`;
+    explanation = `Вводной автомат (${incomerA} А) больше УЗО (${rcdA} А), но нижестоящие автоматы (${sumDownstreamA} А${phaseDetail} ≤ ${rcdA} А) защищают УЗО от перегрузки.`;
   } else {
-    explanation = `ОПАСНО: ни вводной автомат (${incomerA} А), ни сумма нижестоящих (${sumDownstreamA} А) не ограничивают ток ниже номинала УЗО (${rcdA} А). При перегрузке контакты УЗО расплавятся! Поставьте УЗО ≥ ${minRecommendedRcdA} А.`;
+    explanation = `ОПАСНО: ни вводной автомат (${incomerA} А), ни нижестоящие (${sumDownstreamA} А${phaseDetail}) не ограничивают ток ниже номинала УЗО (${rcdA} А). При перегрузке контакты УЗО расплавятся! Поставьте УЗО ≥ ${minRecommendedRcdA} А.`;
   }
 
   return {

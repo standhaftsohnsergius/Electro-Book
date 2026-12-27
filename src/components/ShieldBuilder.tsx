@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,17 +11,27 @@ import {
   ClipboardCopy,
   Copy,
   Download,
+  FileSpreadsheet,
   FileText,
+  GitBranch,
   Layers,
   Plus,
   Printer,
+  QrCode,
+  Redo2,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Undo2,
   Upload,
   Zap,
 } from 'lucide-react';
+import {
+  estimateBomCost,
+  getMatchingEnclosures,
+  type PriceTier,
+} from '../data/enclosures';
 import { getRecForModuleKind } from '../data/manufacturers';
 import { PALETTE_TEMPLATES, SHIELD_PRESETS } from '../data/shieldPresets';
 import {
@@ -31,20 +41,32 @@ import {
   generateBom,
   MODULE_KIND_LABELS,
 } from '../lib/shieldEngine';
+import {
+  decodeShieldFromShareParam,
+  loadActiveShield,
+  loadSavedShields,
+  saveActiveShield,
+  saveSavedShields,
+  validateAndNormalizeShield,
+} from '../lib/shieldStorage';
 import type {
   DinModule,
   EarthingSystem,
+  LoadPriority,
   PhaseKind,
   RcdMechanism,
   RcdType,
   ShieldConfig,
+  ShieldPurpose,
   TripCurve,
 } from '../types/electrical';
+import { DoorSchedule } from './DoorSchedule';
+import { ShareShieldModal } from './ShareShieldModal';
+import { SingleLineDiagram } from './SingleLineDiagram';
 
-const SAVED_SHIELDS_KEY = 'electro-book:saved-shields:v1';
-const ACTIVE_SHIELD_KEY = 'electro-book:active-shield:v1';
+type BuilderView = 'rails' | 'singleline' | 'schedule' | 'audit' | 'bom' | 'stickers';
 
-type BuilderView = 'rails' | 'audit' | 'bom' | 'stickers';
+const MAX_HISTORY = 40;
 
 function cloneShield(shield: ShieldConfig): ShieldConfig {
   return JSON.parse(JSON.stringify(shield)) as ShieldConfig;
@@ -65,57 +87,146 @@ function getPhaseCssColor(phase: PhaseKind): string {
   }
 }
 
+function extractShareParamFromHash(): string | null {
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx === -1) return null;
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  return params.get('s');
+}
+
+function getInitialShield(): { shield: ShieldConfig; notice: string | null } {
+  const shareParam = extractShareParamFromHash();
+  if (shareParam) {
+    const decoded = decodeShieldFromShareParam(shareParam);
+    if (decoded.ok) {
+      return { shield: decoded.shield, notice: `Загружен щит по ссылке: ${decoded.shield.name}` };
+    }
+    return { shield: loadActiveShield(), notice: decoded.error };
+  }
+  return { shield: loadActiveShield(), notice: null };
+}
+
 export function ShieldBuilder() {
-  const [savedShields, setSavedShields] = useState<ShieldConfig[]>(() => {
-    try {
-      const raw = localStorage.getItem(SAVED_SHIELDS_KEY);
-      return raw ? (JSON.parse(raw) as ShieldConfig[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [savedShields, setSavedShields] = useState<ShieldConfig[]>(() => loadSavedShields());
+  const [initialData] = useState(getInitialShield);
+  const [shield, setShieldState] = useState<ShieldConfig>(initialData.shield);
+  const [past, setPast] = useState<ShieldConfig[]>([]);
+  const [future, setFuture] = useState<ShieldConfig[]>([]);
 
-  const [shield, setShield] = useState<ShieldConfig>(() => {
-    try {
-      const raw = localStorage.getItem(ACTIVE_SHIELD_KEY);
-      if (raw) return JSON.parse(raw) as ShieldConfig;
-    } catch {
-      // ignore storage errors
-    }
-    return cloneShield(SHIELD_PRESETS[0]);
-  });
-
-  const [selectedId, setSelectedId] = useState<string | null>(() => shield.modules[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialData.shield.modules[0]?.id ?? null);
   const [activeView, setActiveView] = useState<BuilderView>('rails');
   const [targetRail, setTargetRail] = useState<number>(0);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(initialData.notice);
+  const [showShareModal, setShowShareModal] = useState(false);
+
+  // Drag & drop state
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverRail, setDragOverRail] = useState<number | null>(null);
+  const [dragOverModId, setDragOverModId] = useState<string | null>(null);
+
+  // BOM pricing state
+  const [priceTier, setPriceTier] = useState<PriceTier>('standard');
+  const [priceOverrides, setPriceOverrides] = useState<Record<string, number>>({});
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVE_SHIELD_KEY, JSON.stringify(shield));
-    } catch {
-      // ignore storage errors
-    }
-  }, [shield]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(SAVED_SHIELDS_KEY, JSON.stringify(savedShields));
-    } catch {
-      // ignore storage errors
-    }
-  }, [savedShields]);
-
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
-  };
+    }, 3200);
+  }, []);
+
+  const commitShield = useCallback((updater: (prev: ShieldConfig) => ShieldConfig) => {
+    setShieldState((prev) => {
+      const next = updater(prev);
+      if (next === prev) return prev;
+      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prev]);
+      setFuture([]);
+      return next;
+    });
+  }, []);
+
+  const undo = useCallback(() => {
+    setPast((p) => {
+      if (p.length === 0) return p;
+      const previous = p[p.length - 1];
+      setShieldState((curr) => {
+        setFuture((f) => [curr, ...f.slice(0, MAX_HISTORY - 1)]);
+        return previous;
+      });
+      return p.slice(0, -1);
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const next = f[0];
+      setShieldState((curr) => {
+        setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), curr]);
+        return next;
+      });
+      return f.slice(1);
+    });
+  }, []);
+
+  // Keyboard shortcuts for Undo / Redo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undo, redo]);
+
+  // Listen for hash changes carrying ?s= shared shield
+  useEffect(() => {
+    const onHash = () => {
+      const s = extractShareParamFromHash();
+      if (!s) return;
+      const res = decodeShieldFromShareParam(s);
+      if (res.ok) {
+        commitShield(() => res.shield);
+        setSelectedId(res.shield.modules[0]?.id ?? null);
+        showToast(`Загружен щит по ссылке: ${res.shield.name}`);
+      } else {
+        showToast(res.error);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [commitShield, showToast]);
+
+  // Persist versioned storage
+  useEffect(() => {
+    saveActiveShield(shield);
+  }, [shield]);
+
+  useEffect(() => {
+    saveSavedShields(savedShields);
+  }, [savedShields]);
 
   const analysis = useMemo(() => analyzeShield(shield), [shield]);
   const bom = useMemo(() => generateBom(shield, analysis), [shield, analysis]);
+  const matchingEnclosures = useMemo(() => getMatchingEnclosures(shield, analysis), [shield, analysis]);
+  const bomCost = useMemo(
+    () => estimateBomCost(bom, priceTier, priceOverrides),
+    [bom, priceTier, priceOverrides],
+  );
 
   const errorModuleIds = useMemo(
     () => new Set(analysis.findings.filter((f) => f.severity === 'error' && f.moduleId).map((f) => f.moduleId!)),
@@ -139,14 +250,15 @@ export function ShieldBuilder() {
 
   const loadPreset = (preset: ShieldConfig) => {
     const copy = cloneShield(preset);
-    setShield(copy);
+    commitShield(() => copy);
     setSelectedId(copy.modules[0]?.id ?? null);
     setTargetRail(0);
+    setPriceOverrides({});
     showToast(`Загружен шаблон: ${preset.name}`);
   };
 
   const updateShieldField = <K extends keyof ShieldConfig>(key: K, value: ShieldConfig[K]) => {
-    setShield((prev) => {
+    commitShield((prev) => {
       const next = { ...prev, [key]: value };
       if (key === 'railCount') {
         const maxRail = (value as number) - 1;
@@ -154,7 +266,7 @@ export function ShieldBuilder() {
       }
       if (key === 'phases' && value === 1) {
         next.modules = prev.modules.map((m) =>
-          m.phase === 'L2' || m.phase === 'L3' || m.phase === '3P' ? { ...m, phase: 'L1' } : m,
+          m.phase === 'L2' || m.phase === 'L3' || m.phase === '3P' ? { ...m, phase: 'L1', poles: Math.min(2, m.poles) as 1 | 2 } : m,
         );
       }
       return next;
@@ -162,7 +274,7 @@ export function ShieldBuilder() {
   };
 
   const updateModule = (id: string, patch: Partial<DinModule>) => {
-    setShield((prev) => ({
+    commitShield((prev) => ({
       ...prev,
       modules: prev.modules.map((m) => (m.id === id ? { ...m, ...patch } : m)),
     }));
@@ -180,7 +292,7 @@ export function ShieldBuilder() {
         if (matchingRcd.phase !== '3P') newMod.phase = matchingRcd.phase;
       }
     }
-    setShield((prev) => ({ ...prev, modules: [...prev.modules, newMod] }));
+    commitShield((prev) => ({ ...prev, modules: [...prev.modules, newMod] }));
     setSelectedId(id);
     showToast(`Добавлен: ${newMod.label}`);
   };
@@ -188,7 +300,7 @@ export function ShieldBuilder() {
   const duplicateModule = (mod: DinModule) => {
     const id = `m-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const copy: DinModule = { ...mod, id, label: `${mod.label} (копия)` };
-    setShield((prev) => {
+    commitShield((prev) => {
       const idx = prev.modules.findIndex((m) => m.id === mod.id);
       const next = [...prev.modules];
       next.splice(idx + 1, 0, copy);
@@ -198,7 +310,7 @@ export function ShieldBuilder() {
   };
 
   const deleteModule = (id: string) => {
-    setShield((prev) => ({
+    commitShield((prev) => ({
       ...prev,
       modules: prev.modules
         .filter((m) => m.id !== id)
@@ -208,7 +320,7 @@ export function ShieldBuilder() {
   };
 
   const moveModuleHorizontally = (id: string, dir: -1 | 1) => {
-    setShield((prev) => {
+    commitShield((prev) => {
       const target = prev.modules.find((m) => m.id === id);
       if (!target) return prev;
       const sameRailIndices = prev.modules
@@ -227,7 +339,7 @@ export function ShieldBuilder() {
   };
 
   const moveModuleRail = (id: string, delta: -1 | 1) => {
-    setShield((prev) => ({
+    commitShield((prev) => ({
       ...prev,
       modules: prev.modules.map((m) => {
         if (m.id !== id) return m;
@@ -237,14 +349,34 @@ export function ShieldBuilder() {
     }));
   };
 
+  const moveModuleDrop = (sourceId: string, targetRailIdx: number, beforeId: string | null) => {
+    if (sourceId === beforeId) return;
+    commitShield((prev) => {
+      const sourceMod = prev.modules.find((m) => m.id === sourceId);
+      if (!sourceMod) return prev;
+      const updatedSource: DinModule = { ...sourceMod, railIndex: targetRailIdx };
+      const withoutSource = prev.modules.filter((m) => m.id !== sourceId);
+      if (beforeId) {
+        const insertIdx = withoutSource.findIndex((m) => m.id === beforeId);
+        if (insertIdx !== -1) {
+          withoutSource.splice(insertIdx, 0, updatedSource);
+          return { ...prev, modules: withoutSource };
+        }
+      }
+      withoutSource.push(updatedSource);
+      return { ...prev, modules: withoutSource };
+    });
+    setSelectedId(sourceId);
+  };
+
   const saveToMyShields = () => {
     const customId = shield.id.startsWith('my-') ? shield.id : `my-${Date.now()}`;
-    const toSave: ShieldConfig = { ...cloneShield(shield), id: customId };
+    const toSave: ShieldConfig = { ...cloneShield(shield), id: customId, schemaVersion: 2 };
     setSavedShields((prev) => {
       const exists = prev.some((s) => s.id === customId);
       return exists ? prev.map((s) => (s.id === customId ? toSave : s)) : [toSave, ...prev];
     });
-    setShield(toSave);
+    setShieldState(toSave);
     showToast(`Сохранено в «Мои щиты»: ${toSave.name}`);
   };
 
@@ -254,14 +386,15 @@ export function ShieldBuilder() {
   };
 
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify(shield, null, 2)], { type: 'application/json' });
+    const payload: ShieldConfig = { ...shield, schemaVersion: 2 };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `${shield.name.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 40) || 'shield'}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Проект щита экспортирован в JSON');
+    showToast('Проект щита экспортирован в JSON (v2)');
   };
 
   const importJson = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -270,15 +403,18 @@ export function ShieldBuilder() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as ShieldConfig;
-        if (!parsed || !Array.isArray(parsed.modules) || typeof parsed.railCount !== 'number') {
-          throw new Error('Invalid format');
+        const parsed = JSON.parse(String(reader.result)) as unknown;
+        const result = validateAndNormalizeShield(parsed);
+        if (!result.ok) {
+          showToast(`Ошибка импорта: ${result.error}`);
+          return;
         }
-        setShield(parsed);
-        setSelectedId(parsed.modules[0]?.id ?? null);
-        showToast(`Импортирован щит: ${parsed.name}`);
+        commitShield(() => result.shield);
+        setSelectedId(result.shield.modules[0]?.id ?? null);
+        setPriceOverrides({});
+        showToast(`Импортирован щит: ${result.shield.name}`);
       } catch {
-        showToast('Ошибка: файл не похож на проект щита Electro-Book');
+        showToast('Ошибка: файл не является корректным JSON');
       }
     };
     reader.readAsText(file);
@@ -287,8 +423,10 @@ export function ShieldBuilder() {
 
   const copyBom = async () => {
     try {
-      await navigator.clipboard.writeText(bomToMarkdown(shield, analysis, bom));
-      showToast('Спецификация скопирована в буфер (Markdown)');
+      const md = bomToMarkdown(shield, analysis, bom);
+      const totalLine = `\n\n**Ориентировочный бюджет (${priceTier === 'budget' ? 'Бюджет' : priceTier === 'standard' ? 'Стандарт' : 'Премиум'}):** ~${bomCost.totalRub.toLocaleString('ru-RU')} ₽`;
+      await navigator.clipboard.writeText(md + totalLine);
+      showToast('Спецификация с бюджетом скопирована (Markdown)');
     } catch {
       showToast('Не удалось скопировать — выделите таблицу вручную');
     }
@@ -305,8 +443,8 @@ export function ShieldBuilder() {
         <div>
           <h1>Конструктор DIN-щитов с аудитом по ПУЭ</h1>
           <p>
-            Собирайте однофазные и трёхфазные щиты на DIN-рейках, проверяйте защиту УЗО и кабелей в реальном времени,
-            балансируйте фазы L1/L2/L3, выгружайте спецификацию (BOM) и печатайте наклейки в точном масштабе 18 мм/модуль.
+            Собирайте 1Ф и 3Ф щиты с перетаскиванием модулей, отменой действий (Ctrl+Z), проверкой УЗО по каждой фазе,
+            однолинейной схемой SVG, табличкой на дверцу, каталогом корпусов, QR-ссылкой и наклейками 18 мм.
           </p>
         </div>
         <div className="hero-metrics">
@@ -340,7 +478,7 @@ export function ShieldBuilder() {
         </div>
       )}
 
-      {/* Toolbar: Presets, Saved Shields, Actions */}
+      {/* Toolbar: Presets, Undo/Redo, Share, Saved Shields, Actions */}
       <div className="builder-toolbar no-print">
         <div className="toolbar-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -360,6 +498,30 @@ export function ShieldBuilder() {
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-icon btn-sm"
+              disabled={past.length === 0}
+              onClick={undo}
+              title="Отменить (Ctrl+Z)"
+              aria-label="Отменить действие"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon btn-sm"
+              disabled={future.length === 0}
+              onClick={redo}
+              title="Повторить (Ctrl+Shift+Z)"
+              aria-label="Повторить действие"
+            >
+              <Redo2 size={14} />
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setShowShareModal(true)} title="Поделиться ссылкой и QR-кодом">
+              <QrCode size={14} />
+              QR / Ссылка
+            </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={saveToMyShields}>
               <BookmarkCheck size={14} />
               В «Мои щиты»
@@ -375,9 +537,10 @@ export function ShieldBuilder() {
             <input ref={fileInputRef} type="file" accept="application/json" style={{ display: 'none' }} onChange={importJson} />
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-icon btn-sm"
               onClick={() => loadPreset(SHIELD_PRESETS[0])}
               title="Сбросить к стартовому шаблону"
+              aria-label="Сбросить к стартовому шаблону"
             >
               <RotateCcw size={14} />
             </button>
@@ -415,7 +578,7 @@ export function ShieldBuilder() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
             gap: 10,
             paddingTop: 10,
             borderTop: '1px solid var(--border)',
@@ -429,6 +592,18 @@ export function ShieldBuilder() {
               value={shield.name}
               onChange={(e) => updateShieldField('name', e.target.value)}
             />
+          </div>
+          <div className="field">
+            <label htmlFor="shield-purpose">Тип щита</label>
+            <select
+              id="shield-purpose"
+              className="select"
+              value={shield.purpose ?? 'distribution'}
+              onChange={(e) => updateShieldField('purpose', e.target.value as ShieldPurpose)}
+            >
+              <option value="distribution">Распределительный (ЩР)</option>
+              <option value="metering">Щит учёта (ЩУ)</option>
+            </select>
           </div>
           <div className="field">
             <label htmlFor="shield-phases">Сеть</label>
@@ -501,19 +676,19 @@ export function ShieldBuilder() {
 
       {/* Builder sub-views */}
       <div className="pill-bar no-print">
-        <button
-          type="button"
-          className={`pill-btn ${activeView === 'rails' ? 'active' : ''}`}
-          onClick={() => setActiveView('rails')}
-        >
+        <button type="button" className={`pill-btn ${activeView === 'rails' ? 'active' : ''}`} onClick={() => setActiveView('rails')}>
           <Layers size={15} />
-          DIN-рейки и сборка
+          DIN-рейки
         </button>
-        <button
-          type="button"
-          className={`pill-btn ${activeView === 'audit' ? 'active' : ''}`}
-          onClick={() => setActiveView('audit')}
-        >
+        <button type="button" className={`pill-btn ${activeView === 'singleline' ? 'active' : ''}`} onClick={() => setActiveView('singleline')}>
+          <GitBranch size={15} />
+          Однолинейная схема
+        </button>
+        <button type="button" className={`pill-btn ${activeView === 'schedule' ? 'active' : ''}`} onClick={() => setActiveView('schedule')}>
+          <FileSpreadsheet size={15} />
+          Табличка на дверцу
+        </button>
+        <button type="button" className={`pill-btn ${activeView === 'audit' ? 'active' : ''}`} onClick={() => setActiveView('audit')}>
           <ShieldAlert size={15} />
           Аудит ПУЭ и фазы
           {analysis.errorCount > 0 && (
@@ -527,21 +702,13 @@ export function ShieldBuilder() {
             </span>
           )}
         </button>
-        <button
-          type="button"
-          className={`pill-btn ${activeView === 'bom' ? 'active' : ''}`}
-          onClick={() => setActiveView('bom')}
-        >
+        <button type="button" className={`pill-btn ${activeView === 'bom' ? 'active' : ''}`} onClick={() => setActiveView('bom')}>
           <FileText size={15} />
-          Спецификация (BOM)
+          Спецификация и корпуса
         </button>
-        <button
-          type="button"
-          className={`pill-btn ${activeView === 'stickers' ? 'active' : ''}`}
-          onClick={() => setActiveView('stickers')}
-        >
+        <button type="button" className={`pill-btn ${activeView === 'stickers' ? 'active' : ''}`} onClick={() => setActiveView('stickers')}>
           <Printer size={15} />
-          Наклейки 18 мм (печать)
+          Наклейки 18 мм
         </button>
       </div>
 
@@ -600,9 +767,10 @@ export function ShieldBuilder() {
                     {shield.phases === 3 ? '3Ф 400/230В' : '1Ф 230В'} · Ввод {shield.incomerCurve}{shield.incomerRating}
                   </span>
                   <span className="badge badge-copper mono">{shield.earthing}</span>
+                  {shield.purpose === 'metering' && <span className="badge badge-warn mono">ЩУ</span>}
                 </div>
-                <span className="mono" style={{ fontSize: '0.77rem', color: 'var(--ink-secondary)' }}>
-                  Клик по модулю — настройка · Клик по тумблеру — тест ВКЛ/ВЫКЛ
+                <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--ink-secondary)' }}>
+                  Перетаскивайте модули мышью · Ctrl+Z — отмена
                 </span>
               </div>
 
@@ -626,8 +794,23 @@ export function ShieldBuilder() {
                 return (
                   <div
                     key={railIdx}
-                    className={`din-rail-block ${isOverflow ? 'din-rail-overflow' : ''}`}
+                    className={`din-rail-block ${isOverflow ? 'din-rail-overflow' : ''} ${dragOverRail === railIdx ? 'is-drag-over' : ''}`}
                     onClick={() => setTargetRail(railIdx)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverRail(railIdx);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverRail === railIdx) setDragOverRail(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const src = e.dataTransfer.getData('text/plain') || draggingId;
+                      if (src) moveModuleDrop(src, railIdx, null);
+                      setDraggingId(null);
+                      setDragOverRail(null);
+                      setDragOverModId(null);
+                    }}
                   >
                     <div className="din-rail-header">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -647,34 +830,68 @@ export function ShieldBuilder() {
                     <div className="din-rail-track">
                       <div className="din-rail-metal">
                         {railMods.map((mod) => {
-                          const unitPx = shield.modulesPerRail >= 18 ? 46 : 54;
+                          const unitPx = shield.modulesPerRail >= 18 ? 48 : 56;
                           const pxWidth = Math.max(unitPx, mod.modules * unitPx);
                           const isSelected = mod.id === selectedId;
                           const hasErr = errorModuleIds.has(mod.id);
                           const isOff = mod.enabled === false;
                           const parentRcd = mod.parentRcdId ? rcdList.find((r) => r.id === mod.parentRcdId) : undefined;
+                          const fullTooltip = [
+                            `${mod.label} — ${formatModuleCode(mod)}`,
+                            `Фаза: ${mod.phase}`,
+                            mod.cableSection ? `Кабель: ${mod.cableSection} мм²` : '',
+                            mod.powerKw ? `Мощность: ${mod.powerKw} кВт` : '',
+                            parentRcd ? `УЗО: ${parentRcd.label}` : '',
+                            mod.room ? `Помещение: ${mod.room}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' | ');
 
                           return (
                             <div
                               key={mod.id}
-                              role="button"
-                              tabIndex={0}
+                              draggable
                               style={{ width: pxWidth }}
-                              className={`din-module ${isSelected ? 'selected' : ''} ${hasErr ? 'has-error' : ''} ${isOff ? 'is-off' : ''}`}
-                              onClick={(e) => {
+                              className={`din-module ${isSelected ? 'selected' : ''} ${hasErr ? 'has-error' : ''} ${isOff ? 'is-off' : ''} ${dragOverModId === mod.id ? 'drag-target' : ''}`}
+                              title={fullTooltip}
+                              onDragStart={(e) => {
+                                setDraggingId(mod.id);
+                                e.dataTransfer.setData('text/plain', mod.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragEnd={() => {
+                                setDraggingId(null);
+                                setDragOverRail(null);
+                                setDragOverModId(null);
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault();
                                 e.stopPropagation();
-                                setSelectedId(mod.id);
-                                setTargetRail(railIdx);
+                                setDragOverModId(mod.id);
+                                setDragOverRail(railIdx);
                               }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setSelectedId(mod.id);
-                                }
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const src = e.dataTransfer.getData('text/plain') || draggingId;
+                                if (src) moveModuleDrop(src, railIdx, mod.id);
+                                setDraggingId(null);
+                                setDragOverRail(null);
+                                setDragOverModId(null);
                               }}
-                              title={`${mod.label} — ${formatModuleCode(mod)}`}
                             >
-                              <div>
+                              {/* Accessible non-nested select button */}
+                              <button
+                                type="button"
+                                className="din-select-btn"
+                                aria-label={`Выбрать ${mod.label} (${formatModuleCode(mod)})`}
+                                aria-pressed={isSelected}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedId(mod.id);
+                                  setTargetRail(railIdx);
+                                }}
+                              >
                                 <div
                                   className="din-module-phase-strip"
                                   style={{ background: getPhaseCssColor(mod.phase) }}
@@ -684,9 +901,7 @@ export function ShieldBuilder() {
                                     <span key={sIdx} className="din-screw" />
                                   ))}
                                 </div>
-                              </div>
 
-                              <div>
                                 <div className="din-rating">
                                   {mod.kind === 'mcb' && `${mod.curve ?? 'B'}${mod.ratedCurrent}`}
                                   {mod.kind === 'load_switch' && `ВН ${mod.ratedCurrent}А`}
@@ -699,33 +914,40 @@ export function ShieldBuilder() {
                                   {mod.kind === 'smart_relay' && 'SMART'}
                                   {mod.kind === 'cross_module' && 'КРОСС'}
                                   {mod.kind === 'terminals' && 'КЛЕММЫ'}
+                                  {mod.kind === 'priority_relay' && `ОМ ${mod.ratedCurrent}А`}
+                                  {mod.kind === 'dc_psu' && `${mod.dcOutputVolts ?? 24}V DC`}
+                                  {mod.kind === 'ats' && `I-0-II`}
                                 </div>
                                 {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
                                   <div className="din-subtag">
                                     {mod.rcdLeakageMa ?? 30}мА · {mod.rcdType ?? 'A'}
                                   </div>
                                 )}
-                              </div>
+                                {mod.kind === 'voltage_relay' && (
+                                  <div className="din-led-screen">{isOff ? 'OFF' : '231V'}</div>
+                                )}
+                                {mod.kind === 'meter' && (
+                                  <div className="din-led-screen green">
+                                    {shield.phases === 3
+                                      ? mod.modules === 1
+                                        ? `${analysis.totalDemandKw.toFixed(1)}`
+                                        : `${analysis.totalDemandKw.toFixed(1)}kW`
+                                      : '230V'}
+                                  </div>
+                                )}
+                                {mod.kind === 'dc_psu' && (
+                                  <div className="din-led-screen green">{mod.dcOutputWatts ?? 100}W</div>
+                                )}
+                                {mod.kind === 'cross_module' && (
+                                  <div className="din-subtag">L1·L2·L3·N</div>
+                                )}
+                                {mod.kind === 'terminals' && (
+                                  <div className="din-subtag">L / N / PE</div>
+                                )}
+                              </button>
 
-                              {mod.kind === 'voltage_relay' ? (
-                                <div className="din-led-screen">{isOff ? 'OFF' : '231V'}</div>
-                              ) : mod.kind === 'meter' ? (
-                                <div className="din-led-screen green" title={`${analysis.totalDemandKw} кВт`}>
-                                  {shield.phases === 3
-                                    ? mod.modules === 1
-                                      ? `${analysis.totalDemandKw.toFixed(1)}`
-                                      : `${analysis.totalDemandKw.toFixed(1)}kW`
-                                    : '230V'}
-                                </div>
-                              ) : mod.kind === 'cross_module' ? (
-                                <div className="din-subtag" style={{ padding: '4px 0' }}>
-                                  L1 · L2 · L3 · N
-                                </div>
-                              ) : mod.kind === 'terminals' ? (
-                                <div className="din-subtag" style={{ padding: '4px 0' }}>
-                                  L / N / PE
-                                </div>
-                              ) : (
+                              {/* Sibling toggle control — NEVER nested inside another button */}
+                              {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu'].includes(mod.kind) && (
                                 <div className="din-toggle-area">
                                   {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
                                     <span className="din-test-btn" title="Кнопка проверки TEST">
@@ -734,8 +956,9 @@ export function ShieldBuilder() {
                                   )}
                                   <button
                                     type="button"
-                                    className={`din-lever ${mod.kind === 'load_switch' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${isOff ? 'off' : ''}`}
+                                    className={`din-lever ${mod.kind === 'load_switch' || mod.kind === 'ats' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${isOff ? 'off' : ''}`}
                                     aria-label={`Переключить ${mod.label}`}
+                                    aria-pressed={!isOff}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       updateModule(mod.id, { enabled: isOff });
@@ -756,6 +979,10 @@ export function ShieldBuilder() {
                                 )}
                                 {parentRcd && <span className="din-micro-tag">УЗО</span>}
                                 {mod.isNonDisconnectable && <span className="din-micro-tag">24/7</span>}
+                                {mod.loadPriority === 'non_priority' && <span className="din-micro-tag">ОМ</span>}
+                                {(mod.supplyVoltage === 12 || mod.supplyVoltage === 24) && (
+                                  <span className="din-micro-tag">{mod.supplyVoltage}V</span>
+                                )}
                                 {mod.isWetZone && <span className="din-micro-tag">💧</span>}
                               </div>
                             </div>
@@ -781,7 +1008,7 @@ export function ShieldBuilder() {
                   <Plus size={18} color="var(--copper)" />
                   Добавить модуль на DIN-рейку #{Math.min(targetRail, shield.railCount - 1) + 1}
                 </h3>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {Array.from({ length: shield.railCount }, (_, idx) => (
                     <button
                       key={idx}
@@ -828,6 +1055,7 @@ export function ShieldBuilder() {
                       type="button"
                       className="btn btn-icon btn-sm"
                       title="Сдвинуть влево"
+                      aria-label="Сдвинуть влево"
                       onClick={() => moveModuleHorizontally(selectedModule.id, -1)}
                     >
                       <ArrowLeft size={14} />
@@ -836,6 +1064,7 @@ export function ShieldBuilder() {
                       type="button"
                       className="btn btn-icon btn-sm"
                       title="Сдвинуть вправо"
+                      aria-label="Сдвинуть вправо"
                       onClick={() => moveModuleHorizontally(selectedModule.id, 1)}
                     >
                       <ArrowRight size={14} />
@@ -844,6 +1073,7 @@ export function ShieldBuilder() {
                       type="button"
                       className="btn btn-icon btn-sm"
                       title="На рейку выше"
+                      aria-label="На рейку выше"
                       disabled={selectedModule.railIndex <= 0}
                       onClick={() => moveModuleRail(selectedModule.id, -1)}
                     >
@@ -853,6 +1083,7 @@ export function ShieldBuilder() {
                       type="button"
                       className="btn btn-icon btn-sm"
                       title="На рейку ниже"
+                      aria-label="На рейку ниже"
                       disabled={selectedModule.railIndex >= shield.railCount - 1}
                       onClick={() => moveModuleRail(selectedModule.id, 1)}
                     >
@@ -871,6 +1102,16 @@ export function ShieldBuilder() {
                     />
                   </div>
 
+                  <div className="field full">
+                    <label>Помещение / зона (для таблички на дверцу)</label>
+                    <input
+                      className="input"
+                      placeholder="Напр.: Кухня, Санузел, Котельная"
+                      value={selectedModule.room ?? ''}
+                      onChange={(e) => updateModule(selectedModule.id, { room: e.target.value })}
+                    />
+                  </div>
+
                   <div className="field">
                     <label>Фаза</label>
                     <select
@@ -878,12 +1119,12 @@ export function ShieldBuilder() {
                       value={selectedModule.phase}
                       onChange={(e) => updateModule(selectedModule.id, { phase: e.target.value as PhaseKind })}
                     >
-                      <option value="L1">L1 (коричн.)</option>
+                      <option value="L1">L1 · коричн.</option>
                       {shield.phases === 3 && (
                         <>
-                          <option value="L2">L2 (чёрный)</option>
-                          <option value="L3">L3 (серый)</option>
-                          <option value="3P">3P (L1+L2+L3)</option>
+                          <option value="L2">L2 · чёрный</option>
+                          <option value="L3">L3 · серый</option>
+                          <option value="3P">3P · L1+L2+L3</option>
                         </>
                       )}
                     </select>
@@ -922,6 +1163,34 @@ export function ShieldBuilder() {
                       ))}
                     </select>
                   </div>
+
+                  {selectedModule.kind === 'dc_psu' && (
+                    <>
+                      <div className="field">
+                        <label>Выход (В DC)</label>
+                        <select
+                          className="select mono"
+                          value={selectedModule.dcOutputVolts ?? 24}
+                          onChange={(e) => updateModule(selectedModule.id, { dcOutputVolts: Number(e.target.value) as 12 | 24 })}
+                        >
+                          <option value={24}>24 В DC</option>
+                          <option value={12}>12 В DC</option>
+                        </select>
+                      </div>
+                      <div className="field full">
+                        <label>Мощность БП (Вт)</label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="1000"
+                          step="10"
+                          className="input mono"
+                          value={selectedModule.dcOutputWatts ?? 100}
+                          onChange={(e) => updateModule(selectedModule.id, { dcOutputWatts: Number(e.target.value) || 100 })}
+                        />
+                      </div>
+                    </>
+                  )}
 
                   {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo') && (
                     <div className="field">
@@ -969,6 +1238,7 @@ export function ShieldBuilder() {
                           <option value="A-S">A-S (селективное)</option>
                           <option value="AC-S">AC-S (селективное)</option>
                           <option value="F">F (инверторы)</option>
+                          <option value="B">B (EV / DC 6 мА)</option>
                         </select>
                       </div>
                       <div className="field full">
@@ -1016,6 +1286,31 @@ export function ShieldBuilder() {
                           value={selectedModule.powerKw ?? 0}
                           onChange={(e) => updateModule(selectedModule.id, { powerKw: Number(e.target.value) })}
                         />
+                      </div>
+                      <div className="field">
+                        <label>Приоритет (ОМ)</label>
+                        <select
+                          className="select"
+                          value={selectedModule.loadPriority ?? 'normal'}
+                          onChange={(e) => updateModule(selectedModule.id, { loadPriority: e.target.value as LoadPriority })}
+                        >
+                          <option value="normal">Обычная</option>
+                          <option value="critical">Критичная</option>
+                          <option value="non_priority">Неприоритетная</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>Напряжение линии</label>
+                        <select
+                          className="select mono"
+                          value={selectedModule.supplyVoltage ?? (selectedModule.phase === '3P' ? 400 : 230)}
+                          onChange={(e) => updateModule(selectedModule.id, { supplyVoltage: Number(e.target.value) as 230 | 400 | 24 | 12 })}
+                        >
+                          <option value={230}>230 В AC</option>
+                          <option value={400}>400 В AC</option>
+                          <option value={24}>24 В DC</option>
+                          <option value={12}>12 В DC</option>
+                        </select>
                       </div>
                     </>
                   )}
@@ -1087,34 +1382,18 @@ export function ShieldBuilder() {
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ flex: 1 }}
-                    onClick={() => duplicateModule(selectedModule)}
-                  >
+                  <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={() => duplicateModule(selectedModule)}>
                     <Copy size={14} />
                     Дублировать
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => deleteModule(selectedModule.id)}
-                  >
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => deleteModule(selectedModule.id)}>
                     <Trash2 size={14} />
                     Удалить
                   </button>
                 </div>
 
-                {/* Context-aware Manufacturer Recommendation */}
                 {selectedRec && (
-                  <div
-                    style={{
-                      marginTop: 14,
-                      paddingTop: 12,
-                      borderTop: '1px dashed var(--border-strong)',
-                    }}
-                  >
+                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border-strong)' }}>
                     <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 6 }}>
                       Рекомендации по моделям
                     </div>
@@ -1140,7 +1419,17 @@ export function ShieldBuilder() {
         </div>
       )}
 
-      {/* VIEW 2: AUDIT & PHASE BALANCING */}
+      {/* VIEW 2: SINGLE-LINE DIAGRAM */}
+      {activeView === 'singleline' && (
+        <SingleLineDiagram shield={shield} analysis={analysis} />
+      )}
+
+      {/* VIEW 3: DOOR SCHEDULE */}
+      {activeView === 'schedule' && (
+        <DoorSchedule shield={shield} analysis={analysis} />
+      )}
+
+      {/* VIEW 4: AUDIT & PHASE BALANCING */}
       {activeView === 'audit' && (
         <div className="grid-2 builder-non-print">
           <div className="card">
@@ -1232,34 +1521,16 @@ export function ShieldBuilder() {
                         </span>
                       </div>
                       <div className="progress-track">
-                        <div
-                          className="progress-fill"
-                          style={{ width: `${Math.min(100, ps.loadPct)}%`, background: barColor }}
-                        />
+                        <div className="progress-fill" style={{ width: `${Math.min(100, ps.loadPct)}%`, background: barColor }} />
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 12,
-                  borderTop: '1px solid var(--border)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  fontSize: '0.84rem',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                }}
-              >
-                <span>
-                  Установленная мощность: <strong className="mono">{analysis.totalInstalledKw} кВт</strong>
-                </span>
-                <span>
-                  Расчётная (с Кс): <strong className="mono">{analysis.totalDemandKw} кВт</strong>
-                </span>
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', flexWrap: 'wrap', gap: 8 }}>
+                <span>Установленная мощность: <strong className="mono">{analysis.totalInstalledKw} кВт</strong></span>
+                <span>Расчётная (с Кс): <strong className="mono">{analysis.totalDemandKw} кВт</strong></span>
               </div>
             </div>
 
@@ -1274,7 +1545,7 @@ export function ShieldBuilder() {
                   Рекомендуемый корпус щита (с запасом ≥25%): <strong className="mono">{analysis.recommendedBoxModules} модулей</strong>.
                 </li>
                 <li>
-                  Рекомендуемый провод внутрищитовой разводки: <strong className="mono">ПуГВ {analysis.recommendedInternalWireMm2} мм²</strong>{' '}
+                  Провод внутрищитовой разводки: <strong className="mono">ПуГВ {analysis.recommendedInternalWireMm2} мм²</strong>{' '}
                   с наконечниками <strong className="mono">НШВИ / НШВИ(2)</strong>.
                 </li>
               </ul>
@@ -1283,55 +1554,137 @@ export function ShieldBuilder() {
         </div>
       )}
 
-      {/* VIEW 3: BOM / SPECIFICATION */}
+      {/* VIEW 5: BOM, PRICE ESTIMATOR & ENCLOSURE CATALOG */}
       {activeView === 'bom' && (
-        <div className="card builder-non-print">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">
-                <FileText size={18} color="var(--copper)" />
-                Спецификация (BOM) для закупки: {shield.name}
-              </h2>
-              <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)', marginTop: 4 }}>
-                Автоматический подсчёт модульки, корпуса с резервом, провода ПуГВ, шин и наконечников НШВИ.
-              </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card print-target">
+            <div className="card-header no-print">
+              <div>
+                <h2 className="card-title">
+                  <FileText size={18} color="var(--copper)" />
+                  Спецификация (BOM) и оценка бюджета: {shield.name}
+                </h2>
+                <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)', marginTop: 4 }}>
+                  Ориентировочные цены в рублях — можно выбрать уровень бренда или скорректировать цену любой позиции вручную.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+                  <Printer size={14} />
+                  Печать / PDF
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={copyBom}>
+                  <ClipboardCopy size={14} />
+                  Копировать Markdown
+                </button>
+              </div>
             </div>
-            <button type="button" className="btn btn-primary" onClick={copyBom}>
-              <ClipboardCopy size={15} />
-              Копировать Markdown
-            </button>
+
+            <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {([
+                  ['budget', 'Бюджет (IEK/EKF/DEKraft)'],
+                  ['standard', 'Стандарт (Systeme/ARMAT/Chint)'],
+                  ['premium', 'Премиум (ABB/Hager/Legrand)'],
+                ] as const).map(([tier, label]) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={`pill-btn ${priceTier === tier ? 'active' : ''}`}
+                    onClick={() => {
+                      setPriceTier(tier);
+                      setPriceOverrides({});
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="badge badge-copper mono" style={{ fontSize: '0.92rem', padding: '6px 12px' }}>
+                Итого: ~{bomCost.totalRub.toLocaleString('ru-RU')} ₽
+              </div>
+            </div>
+
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Категория</th>
+                    <th>Позиция и параметры</th>
+                    <th>Ширина</th>
+                    <th>Кол-во</th>
+                    <th>Цена / ед. (₽)</th>
+                    <th>Сумма (₽)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bom.map((item, idx) => {
+                    const cost = bomCost.items[idx];
+                    return (
+                      <tr key={item.key}>
+                        <td><strong>{item.category}</strong></td>
+                        <td className="mono">{item.spec}</td>
+                        <td className="mono">{item.modulesEach > 0 ? `${item.modulesEach * item.qty} M` : '—'}</td>
+                        <td className="mono"><strong>{item.qty}</strong></td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            step="10"
+                            aria-label={`Цена за единицу ${item.spec}`}
+                            className="input mono"
+                            style={{ width: 92, padding: '4px 6px', fontSize: '0.82rem' }}
+                            value={cost.unitPrice}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              setPriceOverrides((prev) => ({ ...prev, [item.key]: Number.isFinite(v) && v >= 0 ? v : 0 }));
+                            }}
+                          />
+                        </td>
+                        <td className="mono"><strong>{cost.totalPrice.toLocaleString('ru-RU')} ₽</strong></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', marginTop: 10 }}>
+              * Оценка ориентировочная и не является публичной офертой — перед закупкой сверяйте актуальные цены у поставщиков.
+            </p>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Категория</th>
-                  <th>Позиция и параметры</th>
-                  <th>Ширина</th>
-                  <th>Кол-во</th>
-                  <th>Примечание</th>
-                </tr>
-              </thead>
-              <tbody>
-                {bom.map((item) => (
-                  <tr key={item.key}>
-                    <td><strong>{item.category}</strong></td>
-                    <td className="mono">{item.spec}</td>
-                    <td className="mono">{item.modulesEach > 0 ? `${item.modulesEach * item.qty} M` : '—'}</td>
-                    <td className="mono"><strong>{item.qty}</strong></td>
-                    <td style={{ fontSize: '0.82rem', color: 'var(--ink-secondary)' }}>{item.note ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="card no-print">
+            <h3 className="card-title" style={{ marginBottom: 6 }}>Подходящие корпуса щитов (от {Math.max(analysis.usedModules, analysis.recommendedBoxModules)} мод.)</h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)', marginBottom: 14 }}>
+              Подобраны корпуса с габаритами В×Ш×Г, типом монтажа и степенью защиты IP под ваш щит.
+            </p>
+            <div className="grid-3">
+              {matchingEnclosures.map((enc) => (
+                <div key={enc.id} className="anatomy-card" style={{ gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: '0.94rem' }}>{enc.brand} {enc.series}</strong>
+                    <span className="badge badge-steel mono">{enc.ip}</span>
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)' }}>
+                    {enc.modules} M ({enc.rows}×{enc.modulesPerRow}) · {enc.mounting} · {enc.material}
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.78rem' }}>
+                    Габариты: <strong>{enc.dimensionsMm} мм</strong>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)' }}>{enc.busbarNote}</div>
+                  <div className="mono" style={{ fontWeight: 800, color: 'var(--copper)', fontSize: '0.88rem', marginTop: 2 }}>
+                    ~{enc.approxPriceRub.toLocaleString('ru-RU')} ₽
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* VIEW 4: PRINTABLE 18mm DIN STICKERS */}
+      {/* VIEW 6: PRINTABLE 18mm DIN STICKERS */}
       {activeView === 'stickers' && (
-        <div className="card">
+        <div className="card print-target">
           <div className="card-header no-print">
             <div>
               <h2 className="card-title">
@@ -1371,15 +1724,8 @@ export function ShieldBuilder() {
                   </div>
                   <div className="sticker-strip">
                     {railMods.map((mod) => (
-                      <div
-                        key={mod.id}
-                        className="sticker-cell"
-                        style={{ width: `${mod.modules * 18}mm` }}
-                      >
-                        <div
-                          className="sticker-phase-bar"
-                          style={{ background: getPhaseCssColor(mod.phase) }}
-                        />
+                      <div key={mod.id} className="sticker-cell" style={{ width: `${mod.modules * 18}mm` }}>
+                        <div className="sticker-phase-bar" style={{ background: getPhaseCssColor(mod.phase) }} />
                         <div className="sticker-code">{formatModuleCode(mod)}</div>
                         <div className="sticker-name">{mod.label}</div>
                       </div>
@@ -1390,6 +1736,10 @@ export function ShieldBuilder() {
             })}
           </div>
         </div>
+      )}
+
+      {showShareModal && (
+        <ShareShieldModal shield={shield} onClose={() => setShowShareModal(false)} />
       )}
     </div>
   );
