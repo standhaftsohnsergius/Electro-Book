@@ -31,6 +31,7 @@ import {
   QuizChapter,
   SourcesChapter,
 } from './KbExtraChapters';
+import { EarthingGuideSection } from './EarthingGuideSection';
 
 interface KnowledgeBaseProps {
   onOpenBuilder: () => void;
@@ -347,6 +348,8 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
 
           {effectiveChapter === 'earthing' && (
             <>
+              <EarthingGuideSection />
+
               <EarthingSystemDiagram />
 
               <div className="card">

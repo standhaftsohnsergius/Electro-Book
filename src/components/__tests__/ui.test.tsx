@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Calculators } from '../Calculators';
+import { KnowledgeBase } from '../KnowledgeBase';
 import { ShieldBuilder } from '../ShieldBuilder';
 
 // Enable React 19 act() warning suppression in jsdom
@@ -153,6 +154,44 @@ describe('UI component & accessibility checks', () => {
 
     // Confirm zero nested buttons still holds
     expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('renders comprehensive earthing guide with all 5 systems and apartment-without-PE warnings & SVG', () => {
+    const { root, container: el } = mount(
+      <KnowledgeBase onOpenBuilder={() => undefined} onOpenCalculators={() => undefined} />,
+    );
+
+    const earthingNav = Array.from(el.querySelectorAll('.kb-nav-item')).find((b) =>
+      b.textContent?.includes('Заземление: дом и квартира'),
+    ) as HTMLButtonElement;
+    expect(earthingNav).toBeDefined();
+    act(() => {
+      earthingNav.click();
+    });
+
+    // All 5 earthing systems in comparison table
+    for (const code of ['TN-C', 'TN-C-S', 'TN-S', 'TT', 'IT']) {
+      expect(el.textContent).toContain(code);
+    }
+
+    // Old apartment without PE scenario (default active)
+    expect(el.textContent).toContain('перемычка N → PE');
+    expect(el.textContent).toContain('земля на трубы');
+    expect(el.querySelector('svg[role="img"]')).not.toBeNull();
+
+    // Switch through remaining scenario tabs
+    for (const tab of ['Частный дом: новая ВЛ', 'Дача / старая ВЛ', 'Квартира: новостройка']) {
+      const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes(tab));
+      expect(btn).toBeDefined();
+      act(() => {
+        btn!.click();
+      });
+      expect(el.querySelector('svg[role="img"]')).not.toBeNull();
+    }
 
     act(() => {
       root.unmount();
