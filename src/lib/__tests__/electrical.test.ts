@@ -37,6 +37,18 @@ describe('electricalCalc', () => {
     });
     expect(res.recommendedSection).toBeGreaterThan(2.5);
     expect(res.voltageDropPct).toBeLessThanOrEqual(3);
+    expect(res.ampacityOk).toBe(true);
+
+    const overloaded = calculateCableAndBreaker({
+      powerKw: 20,
+      phases: 1,
+      material: 'al',
+      lengthM: 15,
+      cosPhi: 1.0,
+      maxDropPct: 5,
+      mounting: 'concealed',
+    });
+    expect(overloaded.ampacityOk).toBe(false);
   });
 
   it('detects undersized TU wire vs honest GOST wire using ГОСТ 22483-2021 R20 limits', () => {

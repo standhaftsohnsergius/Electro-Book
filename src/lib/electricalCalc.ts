@@ -17,6 +17,7 @@ export interface CableCalcResult {
   voltageDropPct: number;
   ampacityA: number;
   dropOk: boolean;
+  ampacityOk: boolean;
 }
 
 const STANDARD_BREAKERS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100];
@@ -120,6 +121,8 @@ export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult
   const voltageDropV = (factor * currentA * input.lengthM * rho * cosPhi) / recommendedSection;
   const voltageDropPct = (voltageDropV / voltage) * 100;
   const ampacityA = ampMap[recommendedSection] ?? 0;
+  const ampacityOk =
+    currentA <= ampacityA && recommendedBreakerA <= (safeMap[recommendedSection] ?? 0);
 
   return {
     currentA: Number(currentA.toFixed(2)),
@@ -130,6 +133,7 @@ export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult
     voltageDropPct: Number(voltageDropPct.toFixed(2)),
     ampacityA,
     dropOk: voltageDropPct <= input.maxDropPct,
+    ampacityOk,
   };
 }
 
@@ -282,7 +286,7 @@ export interface EarthingCheckResult {
   loadCurrentA: number;
   deltaVoltageV: number;
   estimatedResistanceOhm: number;
-  maxAllowedForTt30MaOhm: number;
+  maxAllowedForTt300MaOhm: number;
   status: 'good' | 'acceptable_tt' | 'poor';
   verdict: string;
 }
@@ -300,7 +304,7 @@ export function estimateEarthingByKettle(
   const estimatedResistanceOhm = loadCurrentA > 0 ? deltaVoltageV / loadCurrentA : 999;
 
   // TT rule: Rа × IΔn ≤ 50 V (ГОСТ Р 50571.4.41-2022 п. 411.5.3; for 300 mA S: ≤ 166 Ω), ПУЭ 1.7.103 re-earthing ≤ 30 Ω
-  const maxAllowedForTt30MaOhm = 166; // conservative for 300mA S upstream
+  const maxAllowedForTt300MaOhm = 166; // conservative for 300mA S upstream
 
   let status: EarthingCheckResult['status'] = 'good';
   let verdict =
@@ -320,7 +324,7 @@ export function estimateEarthingByKettle(
     loadCurrentA: Number(loadCurrentA.toFixed(2)),
     deltaVoltageV: Number(deltaVoltageV.toFixed(1)),
     estimatedResistanceOhm: Number(estimatedResistanceOhm.toFixed(1)),
-    maxAllowedForTt30MaOhm,
+    maxAllowedForTt300MaOhm,
     status,
     verdict,
   };

@@ -186,6 +186,40 @@ describe('advanced calculators & 4P RCD calc', () => {
     expect(ev.phasesUsed).toBe(3);
     expect(ev.recommendedBreakerA).toBe(16);
 
+    // Standard 3.7 kW (16 A) and 7.4 kW (32 A) ratings match dropdown instead of rounding up to 20A/40A
+    const ev37 = calculateEvCharger({ chargerPowerKw: 3.7, batteryKwh: 40, houseIncomerA: 25, housePhases: 1, lengthM: 10, baseLoadKw: 1 });
+    expect(ev37.currentA).toBe(16);
+    expect(ev37.recommendedBreakerA).toBe(16);
+    const ev74 = calculateEvCharger({ chargerPowerKw: 7.4, batteryKwh: 60, houseIncomerA: 40, housePhases: 1, lengthM: 10, baseLoadKw: 1 });
+    expect(ev74.currentA).toBe(32);
+    expect(ev74.recommendedBreakerA).toBe(32);
+
+    // Backup generator cable sizing includes cos φ = 0.8 (3.2 kW / 230 / 0.8 = 17.4 A -> 4 mm²)
+    const bkGen = calculateBackupPower({
+      mode: 'generator',
+      phases: 1,
+      essentialLoadKw: 3.2,
+      hasPumpOrFridge: true,
+      autonomyHours: 4,
+      batteryVoltage: 24,
+      dodPct: 80,
+      incomerA: 25,
+    });
+    expect(bkGen.backupCableCuMm2).toBe(4);
+
+    // Underfloor heating rcdNote matches needsContactor (>3.2 kW) and mentions type A
+    const fhBig = calculateUnderfloorHeating({
+      totalAreaM2: 30,
+      furniturePct: 20,
+      specificPowerWm2: 150,
+      hoursPerDay: 8,
+      dutyCyclePct: 45,
+      tariffRub: 6,
+    });
+    expect(fhBig.needsContactor).toBe(true);
+    expect(fhBig.rcdNote).toContain('тип A');
+    expect(fhBig.rcdNote).toContain('3,2 кВт');
+
     const st = calculateStabilizer({
       totalLoadW: 3000,
       minInputVoltageV: 165,

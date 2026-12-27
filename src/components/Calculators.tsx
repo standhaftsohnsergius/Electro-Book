@@ -371,6 +371,15 @@ export function Calculators() {
               </div>
             </div>
 
+            {!cableRes.ampacityOk && (
+              <div className="callout danger">
+                <AlertTriangle size={18} className="callout-icon" />
+                <div>
+                  <strong>Превышен диапазон таблицы (≤ 25 мм²):</strong> ток линии ({cableRes.currentA} А) или автомат ({cableRes.recommendedBreakerA} А) выше безопасного предела для 25 мм² {material === 'cu' ? 'Cu' : 'Al'} (длительно {cableRes.ampacityA} А). Перейдите на 3 фазы, разделите нагрузку или подберите кабель большего сечения по ГОСТ 31996 / ГОСТ Р 50571.5.52.
+                </div>
+              </div>
+            )}
+
             {!cableRes.dropOk && (
               <div className="callout warn">
                 <AlertTriangle size={18} className="callout-icon" />
@@ -502,6 +511,11 @@ export function Calculators() {
               <div className="field full">
                 <label>Автоматы после УЗО (через запятую)</label>
                 <input className="input mono" value={rcdBreakersText} onChange={(e) => setRcdBreakersText(e.target.value)} placeholder="10, 16, 16, 16" />
+                {rcdPolesMode === '4P' && (
+                  <span style={{ fontSize: '0.76rem', color: 'var(--ink-muted)', marginTop: 4 }}>
+                    Для 4P УЗО автоматы из списка распределяются по очереди на L1, L2, L3. Если на одной фазе реально сидит больше линий — проверьте худшую фазу отдельно в режиме 2P.
+                  </span>
+                )}
               </div>
             </div>
           </div>

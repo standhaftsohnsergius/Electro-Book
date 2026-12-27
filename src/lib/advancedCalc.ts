@@ -35,8 +35,12 @@ export function calculateBackupPower(input: BackupPowerInput): BackupPowerResult
   const requiredBatteryWh = Math.round((safeLoad * 1000 * Math.max(0.25, input.autonomyHours)) / (eff * dod));
   const requiredBatteryAh = Math.round(requiredBatteryWh / input.batteryVoltage);
 
-  const loadA = (safeLoad * 1000) / (input.phases === 3 ? Math.sqrt(3) * 400 : 230);
-  const backupCableCuMm2 = loadA <= 16 ? 2.5 : loadA <= 25 ? 4 : loadA <= 32 ? 6 : 10;
+  const voltage = input.phases === 3 ? 400 : 230;
+  const loadA =
+    input.phases === 3
+      ? (safeLoad * 1000) / (Math.sqrt(3) * voltage * powerFactor)
+      : (safeLoad * 1000) / (voltage * powerFactor);
+  const backupCableCuMm2 = loadA <= 16 ? 2.5 : loadA <= 25 ? 4 : loadA <= 32 ? 6 : loadA <= 50 ? 10 : 16;
 
   const notes = [
     `Перекидной рубильник «I – 0 – II» ставьте строго ${switchPoles}P (с разрывом рабочего нуля N!) номиналом не ниже ${recommendedSwitchA} А.`,
@@ -104,10 +108,9 @@ export function calculateUnderfloorHeating(input: FloorHeatingInput): FloorHeati
     needsContactor,
     monthlyKwh,
     monthlyCostRub,
-    rcdNote:
-      totalPowerW <= 3600
-        ? 'Обязательно УЗО 30 мА (для влажного санузла оптимально 10 мА), тип A.'
-        : 'Мощность > 3,6 кВт: разделите на 2 зоны / мата или используйте контактор + групповое УЗО 30 мА.',
+    rcdNote: !needsContactor
+      ? 'Обязательно УЗО 30 мА (для влажного санузла оптимально 10 мА), тип A.'
+      : 'Мощность > 3,2 кВт (ток > 14 А): разделите на 2 зоны / мата или используйте контактор + групповое УЗО 30 мА, тип A.',
   };
 }
 
@@ -134,15 +137,18 @@ export interface EvChargerResult {
   rcdRecommendation: string;
 }
 
+const EV_RATED_CURRENT: Record<EvChargerInput['chargerPowerKw'], number> = {
+  3.7: 16,
+  7.4: 32,
+  11: 16,
+  22: 32,
+};
+
 export function calculateEvCharger(input: EvChargerInput): EvChargerResult {
   const phasesUsed: 1 | 3 = input.chargerPowerKw >= 11 ? 3 : 1;
   const voltage = phasesUsed === 3 ? 400 : 230;
-  const currentA = Number(
-    (phasesUsed === 3
-      ? (input.chargerPowerKw * 1000) / (Math.sqrt(3) * voltage)
-      : (input.chargerPowerKw * 1000) / voltage
-    ).toFixed(1),
-  );
+  // Standard EV charger marketing ratings (3.7/7.4/11/22 kW) correspond exactly to 16 A and 32 A per phase
+  const currentA = EV_RATED_CURRENT[input.chargerPowerKw];
   const recommendedBreakerA = [16, 20, 25, 32, 40].find((b) => b >= currentA) ?? 40;
 
   const sections = [2.5, 4, 6, 10, 16];
