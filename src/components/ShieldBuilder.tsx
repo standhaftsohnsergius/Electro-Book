@@ -1048,32 +1048,6 @@ export function ShieldBuilder() {
           <Layers size={15} />
           DIN-рейки
         </button>
-        <button
-          type="button"
-          className={`pill-btn ${activeView === 'rails' && showRailWires ? 'active is-wiring-opt' : ''}`}
-          aria-pressed={showRailWires}
-          onClick={() => {
-            if (activeView !== 'rails') {
-              setActiveView('rails');
-              setRailWiringOpen(true);
-            } else {
-              setRailWiringOpen((v) => !v);
-              setRailPendingFrom(null);
-            }
-          }}
-        >
-          <Cable size={15} />
-          Проводка
-          {wiringAnalysis.errorCount > 0 ? (
-            <span className="badge badge-danger mono" style={{ padding: '1px 6px' }}>
-              {wiringAnalysis.errorCount}
-            </span>
-          ) : wiringAnalysis.wireCount > 0 ? (
-            <span className="badge badge-ok mono" style={{ padding: '1px 6px' }}>
-              {wiringAnalysis.wireCount}
-            </span>
-          ) : null}
-        </button>
         <button type="button" className={`pill-btn ${activeView === 'singleline' ? 'active' : ''}`} onClick={() => setActiveView('singleline')}>
           <GitBranch size={15} />
           Однолинейная схема
@@ -1199,14 +1173,25 @@ export function ShieldBuilder() {
                   <span className="badge badge-neutral mono">Бокс ≥ {analysis.recommendedBoxModules}M</span>
                   <button
                     type="button"
-                    className={`btn btn-sm ${showRailWires ? 'btn-primary' : ''}`}
+                    data-testid="toggle-rail-wiring"
+                    aria-pressed={showRailWires}
+                    className={`btn btn-sm ${showRailWires ? 'btn-copper' : ''}`}
                     onClick={() => {
                       setRailWiringOpen((v) => !v);
                       setRailPendingFrom(null);
                     }}
                   >
                     <Cable size={14} />
-                    {showRailWires ? 'Скрыть проводку' : 'Проводка'}
+                    Проводка
+                    {wiringAnalysis.errorCount > 0 ? (
+                      <span className="badge badge-danger mono" style={{ padding: '1px 6px' }}>
+                        {wiringAnalysis.errorCount}
+                      </span>
+                    ) : wiringAnalysis.wireCount > 0 ? (
+                      <span className="badge badge-ok mono" style={{ padding: '1px 6px' }}>
+                        {wiringAnalysis.wireCount}
+                      </span>
+                    ) : null}
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => setActiveView('audit')}>
                     {analysis.errorCount > 0 ? (
@@ -1266,19 +1251,6 @@ export function ShieldBuilder() {
                       <span className="badge badge-ok mono">КЗ и ошибок нет ✓</span>
                     )
                   )}
-                  <span style={{ flex: 1 }} />
-                  <button
-                    type="button"
-                    className="btn btn-icon btn-sm"
-                    aria-label="Скрыть панель проводки"
-                    title="Скрыть проводку"
-                    onClick={() => {
-                      setRailWiringOpen(false);
-                      setRailPendingFrom(null);
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
                 </div>
 
                 <div className="rail-tools-row rail-tools-sub">
@@ -1483,8 +1455,16 @@ export function ShieldBuilder() {
                       );
                     })()}
 
-                    <div className="busbar-strip busbar-pe" data-occluder-box="1">
-                      <span>Шина PE ({shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})</span>
+                    <div
+                      className="busbar-strip busbar-pe"
+                      data-occluder-box="1"
+                      title={`Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
+                    >
+                      <span>
+                        {showRailWires
+                          ? `Шина PE · ${shield.earthing}`
+                          : `Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
+                      </span>
                       {showRailWires ? (
                         <button
                           type="button"

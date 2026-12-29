@@ -58,6 +58,28 @@ interface StageGeometry {
   railMidY: Record<number, number>;
   terms: Map<string, MeasuredTerm>;
   occluders: OccluderRect[];
+  textShields: OccluderRect[];
+}
+
+function getGhostStrokeColor(conductor: ShieldWire['conductor'], isErrOrFault: boolean): string {
+  if (isErrOrFault) return '#f87171';
+  switch (conductor) {
+    case 'L1':
+      return '#e0823d';
+    case 'L2':
+      return '#94a3b8';
+    case 'L3':
+      return '#cbd5e1';
+    case 'N':
+      return '#60a5fa';
+    case 'PE':
+    case 'PEN':
+      return '#4ade80';
+    case 'DC+':
+      return '#f87171';
+    case 'DC-':
+      return '#94a3b8';
+  }
 }
 
 function getFerruleColor(sectionMm2: number): string {
@@ -169,6 +191,7 @@ function buildFallbackGeometry(shield: ShieldConfig): StageGeometry {
     railMidY,
     terms,
     occluders,
+    textShields: [],
   };
 }
 
@@ -189,7 +212,9 @@ export function DinRailWiringOverlay({
   layoutDeps,
 }: DinRailWiringOverlayProps) {
   const reactId = useId();
-  const clipId = `din-ghost-clip-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const safeId = reactId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const clipId = `din-ghost-clip-${safeId}`;
+  const maskId = `din-ghost-mask-${safeId}`;
   const [geom, setGeom] = useState<StageGeometry | null>(null);
 
   useLayoutEffect(() => {
@@ -267,7 +292,20 @@ export function DinRailWiringOverlay({
         });
       });
 
-      setGeom({ w: stageW, h: stageH, busMidY, railMidY, terms, occluders });
+      const textShields: OccluderRect[] = [];
+      el.querySelectorAll<HTMLElement>('.din-label-text, .din-rating, .din-led-screen').forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return;
+        textShields.push({
+          x: r.left - stageRect.left + el.scrollLeft - 2,
+          y: r.top - stageRect.top + el.scrollTop - 1,
+          w: r.width + 4,
+          h: r.height + 2,
+          rx: 3,
+        });
+      });
+
+      setGeom({ w: stageW, h: stageH, busMidY, railMidY, terms, occluders, textShields });
     };
 
     measure();
@@ -276,6 +314,9 @@ export function DinRailWiringOverlay({
     if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
       ro = new ResizeObserver(() => measure());
       ro.observe(stageRef.current);
+      if (stageRef.current.parentElement) {
+        ro.observe(stageRef.current.parentElement);
+      }
     }
     window.addEventListener('resize', measure);
 
@@ -300,6 +341,7 @@ export function DinRailWiringOverlay({
       ferruleFrom?: { x: number; y: number; color: string };
       ferruleTo?: { x: number; y: number; color: string };
       color: string;
+      ghostColor: string;
       isGroundStripe: boolean;
       isDarkSheath: boolean;
       isSelected: boolean;
@@ -325,6 +367,7 @@ export function DinRailWiringOverlay({
       const isEnergized = simActive && Boolean(liveSim?.energizedWireIds.has(w.id));
       const isNeutralLive = simActive && Boolean(liveSim?.neutralLiveWireIds.has(w.id));
       const color = isErr || isFault ? '#dc2626' : getConductorColor(w.conductor);
+      const ghostColor = getGhostStrokeColor(w.conductor, isErr || isFault);
       const isGroundStripe = !isErr && !isFault && (w.conductor === 'PE' || w.conductor === 'PEN');
       const isDarkSheath = !isErr && !isFault && (w.conductor === 'L2' || w.conductor === 'DC-');
 
@@ -338,11 +381,11 @@ export function DinRailWiringOverlay({
 
       let ghostOpacity = 0;
       if (isSelected || isHi || isErr || isFault) {
-        ghostOpacity = 0.88;
+        ghostOpacity = 0.86;
       } else if (ghostMode === 'all') {
-        ghostOpacity = touchesFocus ? 0.68 : 0.26;
+        ghostOpacity = touchesFocus ? 0.66 : 0.24;
       } else if (ghostMode === 'focus' && touchesFocus) {
-        ghostOpacity = 0.64;
+        ghostOpacity = 0.62;
       }
 
       const dir1 = from.side === 'top' ? -1 : 1;
@@ -364,6 +407,7 @@ export function DinRailWiringOverlay({
           combPath,
           combTeethPath,
           color,
+          ghostColor,
           isGroundStripe: false,
           isDarkSheath,
           isSelected,
@@ -456,6 +500,7 @@ export function DinRailWiringOverlay({
         ferruleFrom: { x: from.x, y: from.y + dir1 * 3.6, color: fCol },
         ferruleTo: { x: to.x, y: to.y + dir2 * 3.6, color: fCol },
         color,
+        ghostColor,
         isGroundStripe,
         isDarkSheath,
         isSelected,
@@ -573,10 +618,26 @@ export function DinRailWiringOverlay({
               <rect key={i} x={oc.x} y={oc.y} width={oc.w} height={oc.h} rx={oc.rx} />
             ))}
           </clipPath>
+          <mask
+            id={maskId}
+            maskUnits="userSpaceOnUse"
+            x={0}
+            y={0}
+            width={effectiveGeom.w}
+            height={effectiveGeom.h}
+          >
+            <rect x={0} y={0} width={effectiveGeom.w} height={effectiveGeom.h} fill="black" />
+            {effectiveGeom.occluders.map((oc, i) => (
+              <rect key={i} x={oc.x} y={oc.y} width={oc.w} height={oc.h} rx={oc.rx} fill="white" />
+            ))}
+            {effectiveGeom.textShields.map((ts, i) => (
+              <rect key={`ts-${i}`} x={ts.x} y={ts.y} width={ts.w} height={ts.h} rx={ts.rx} fill="#363636" />
+            ))}
+          </mask>
         </defs>
 
-        {/* Ghost Path clipped STRICTLY to device & busbar rectangles — pointer-events: none */}
-        <g clipPath={`url(#${clipId})`} className="din-ghost-layer">
+        {/* Ghost Path clipped STRICTLY to device & busbar rectangles and dimmed under text — pointer-events: none */}
+        <g clipPath={`url(#${clipId})`} mask={`url(#${maskId})`} className="din-ghost-layer">
           {wireRenderItems.map((item) => {
             if (item.isComb || !item.fullPath || item.ghostOpacity <= 0) return null;
             const strokeW = item.isSelected || item.isHi || item.isErr || item.isFault ? 2.6 : 1.8;
@@ -586,7 +647,7 @@ export function DinRailWiringOverlay({
                   <path
                     d={item.fullPath}
                     fill="none"
-                    stroke={item.isErr || item.isFault ? 'rgba(220,38,38,0.28)' : 'rgba(198,107,43,0.28)'}
+                    stroke={item.isErr || item.isFault ? 'rgba(248,113,113,0.34)' : 'rgba(240,138,66,0.3)'}
                     strokeWidth={strokeW + 3.6}
                     strokeLinejoin="round"
                     strokeLinecap="round"
@@ -595,7 +656,7 @@ export function DinRailWiringOverlay({
                 <path
                   d={item.fullPath}
                   fill="none"
-                  stroke={item.isDarkSheath ? '#64748b' : item.color}
+                  stroke={item.ghostColor}
                   strokeWidth={strokeW}
                   strokeOpacity={item.ghostOpacity}
                   strokeDasharray="5 4"

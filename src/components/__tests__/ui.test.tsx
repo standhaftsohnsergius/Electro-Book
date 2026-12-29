@@ -349,11 +349,19 @@ describe('UI component & accessibility checks', () => {
     expect(el.querySelectorAll('.din-term-pin').length).toBe(0);
     expect(el.querySelector('.din-wires-front')).toBeNull();
 
-    // 2. Enable opt-in "Проводка" option directly on DIN rails
-    const wiringToggle = Array.from(el.querySelectorAll('.pill-bar .pill-btn')).find((b) =>
-      b.textContent?.includes('Проводка'),
-    ) as HTMLButtonElement;
-    expect(wiringToggle).toBeDefined();
+    // 2. Confirm strictly ONE "Проводка" toggle button (in the status bar, NOT in .pill-bar)
+    expect(
+      Array.from(el.querySelectorAll('.pill-bar .pill-btn')).some((b) =>
+        b.textContent?.includes('Проводка'),
+      ),
+    ).toBe(false);
+    const wiringToggles = el.querySelectorAll('[data-testid="toggle-rail-wiring"]');
+    expect(wiringToggles.length).toBe(1);
+    const otherWiringBtns = Array.from(el.querySelectorAll('button')).filter(
+      (b) => b.dataset.testid !== 'toggle-rail-wiring' && b.textContent?.trim() === 'Проводка',
+    );
+    expect(otherWiringBtns.length).toBe(0);
+    const wiringToggle = wiringToggles[0] as HTMLButtonElement;
     act(() => {
       wiringToggle.click();
     });
@@ -363,7 +371,7 @@ describe('UI component & accessibility checks', () => {
     expect(el.querySelector('.busbar-n')).not.toBeNull();
     expect(el.querySelectorAll('.busbar-screw-pin').length).toBeGreaterThan(3);
 
-    // 3. Run Auto-wiring and verify clipPath behind-device Ghost Path layer
+    // 3. Run Auto-wiring and verify clipPath + SVG mask text-shield behind-device Ghost Path layer
     const autoBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
       b.textContent?.includes('Авторазводка по схеме'),
     ) as HTMLButtonElement;
@@ -375,6 +383,7 @@ describe('UI component & accessibility checks', () => {
     expect(el.querySelectorAll('.din-term-pin').length).toBeGreaterThan(10);
     expect(el.querySelector('.din-wires-back')).not.toBeNull();
     expect(el.querySelector('.din-wires-front clipPath')).not.toBeNull();
+    expect(el.querySelector('.din-wires-front mask')).not.toBeNull();
     expect(el.querySelector('.din-ghost-layer')).not.toBeNull();
     expect(el.querySelectorAll('.din-wire-stub-hit').length).toBeGreaterThan(5);
 
