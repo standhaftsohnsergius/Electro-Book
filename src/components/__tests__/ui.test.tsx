@@ -339,18 +339,32 @@ describe('UI component & accessibility checks', () => {
     });
   });
 
-  it('switches to Wiring tab, runs auto-wiring with 0 errors, renders SVG wires, and keeps zero nested buttons', () => {
+  it('opens cleanly in realistic DIN-rail mode, toggles opt-in Проводка option with classic busbars, clipPath ghost layer, Соединения tab, live sim, TEST button, and Trainer with zero nested buttons', () => {
     const { root, container: el } = mount(<ShieldBuilder />);
 
-    const wiringTab = Array.from(el.querySelectorAll('.pill-btn')).find((b) =>
+    // 1. Default load is clean realistic panel (wiringMode === false)
+    expect(el.querySelector('.busbar-pe')).not.toBeNull();
+    expect(el.querySelector('.busbar-n')).not.toBeNull();
+    expect(el.querySelector('.wiring-drawer-card')).toBeNull();
+    expect(el.querySelectorAll('.din-term-pin').length).toBe(0);
+    expect(el.querySelector('.din-wires-front')).toBeNull();
+
+    // 2. Enable opt-in "Проводка" option directly on DIN rails
+    const wiringToggle = Array.from(el.querySelectorAll('.pill-bar .pill-btn')).find((b) =>
       b.textContent?.includes('Проводка'),
     ) as HTMLButtonElement;
-    expect(wiringTab).toBeDefined();
+    expect(wiringToggle).toBeDefined();
     act(() => {
-      wiringTab.click();
+      wiringToggle.click();
     });
 
-    const autoBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+    expect(el.querySelector('.wiring-drawer-card')).not.toBeNull();
+    expect(el.querySelector('.busbar-pe')).not.toBeNull();
+    expect(el.querySelector('.busbar-n')).not.toBeNull();
+    expect(el.querySelectorAll('.busbar-screw-pin').length).toBeGreaterThan(3);
+
+    // 3. Run Auto-wiring and verify clipPath behind-device Ghost Path layer
+    const autoBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
       b.textContent?.includes('Авторазводка по схеме'),
     ) as HTMLButtonElement;
     expect(autoBtn).toBeDefined();
@@ -358,52 +372,42 @@ describe('UI component & accessibility checks', () => {
       autoBtn.click();
     });
 
-    expect(el.querySelectorAll('.wiring-wire-group').length).toBeGreaterThan(5);
-    expect(el.textContent).toContain('критических ошибок нет');
-    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
-
-    act(() => {
-      root.unmount();
-    });
-  });
-
-  it('supports direct DIN-rail wiring overlay, live current simulator, TEST button, and Trainer mode with zero nested buttons', () => {
-    const { root, container: el } = mount(<ShieldBuilder />);
-
-    // Trigger auto-wiring directly from DIN-rail toolbar
-    const autoBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
-      b.textContent?.includes('Авторазводка'),
-    ) as HTMLButtonElement;
-    expect(autoBtn).toBeDefined();
-    act(() => {
-      autoBtn.click();
-    });
-
-    // Terminal pins & SVG overlay layers should render
     expect(el.querySelectorAll('.din-term-pin').length).toBeGreaterThan(10);
     expect(el.querySelector('.din-wires-back')).not.toBeNull();
-    expect(el.querySelector('.din-wires-front')).not.toBeNull();
+    expect(el.querySelector('.din-wires-front clipPath')).not.toBeNull();
+    expect(el.querySelector('.din-ghost-layer')).not.toBeNull();
     expect(el.querySelectorAll('.din-wire-stub-hit').length).toBeGreaterThan(5);
 
-    // Select a wire via module inspector and edit its section
-    const wirePick = el.querySelector('.inspector-panel .wiring-list-pick') as HTMLButtonElement | null;
-    if (wirePick) {
-      act(() => {
-        wirePick.click();
-      });
-      expect(el.querySelector('.wire-inspector-card')).not.toBeNull();
-      const secSel = el.querySelector('#rail-wire-section') as HTMLSelectElement;
-      expect(secSel).not.toBeNull();
-      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
-      act(() => {
-        nativeSetter.call(secSel, '10');
-        secSel.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      expect(secSel.value).toBe('10');
-    }
+    // 4. Switch Inspector to "Соединения" tab (validation, quick-connect, wire list)
+    const connTab = Array.from(el.querySelectorAll('.inspector-tab-switch button')).find((b) =>
+      b.textContent?.includes('Соединения'),
+    ) as HTMLButtonElement;
+    expect(connTab).toBeDefined();
+    act(() => {
+      connTab.click();
+    });
+    expect(el.textContent).toContain('критических ошибок нет');
+    expect(el.querySelector('#quick-from')).not.toBeNull();
+    expect(el.querySelector('#quick-to')).not.toBeNull();
 
-    // Activate Live Current simulator and test RCD TEST button
-    const simBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
+    // Select a wire and edit its section in .wire-inspector-card
+    const wirePick = el.querySelector('.inspector-panel .wiring-list-pick') as HTMLButtonElement | null;
+    expect(wirePick).not.toBeNull();
+    act(() => {
+      wirePick!.click();
+    });
+    expect(el.querySelector('.wire-inspector-card')).not.toBeNull();
+    const secSel = el.querySelector('#rail-wire-section') as HTMLSelectElement;
+    expect(secSel).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(secSel, '10');
+      secSel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(secSel.value).toBe('10');
+
+    // 5. Activate Live Current simulator and test RCD TEST button
+    const simBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
       b.textContent?.includes('Живой ток'),
     ) as HTMLButtonElement;
     expect(simBtn).toBeDefined();
@@ -419,8 +423,8 @@ describe('UI component & accessibility checks', () => {
     });
     expect(el.textContent).toContain('Кнопка TEST');
 
-    // Open Trainer mode and return to user shield
-    const trainerBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
+    // 6. Open Trainer mode and return to user shield
+    const trainerBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
       b.textContent?.includes('Тренажёр'),
     ) as HTMLButtonElement;
     expect(trainerBtn).toBeDefined();
@@ -437,6 +441,14 @@ describe('UI component & accessibility checks', () => {
       exitBtn.click();
     });
     expect(el.querySelector('.challenge-bar')).toBeNull();
+
+    // 7. Toggle "Проводка" OFF again -> clean realistic panel returns
+    act(() => {
+      wiringToggle.click();
+    });
+    expect(el.querySelector('.wiring-drawer-card')).toBeNull();
+    expect(el.querySelector('.din-wires-front')).toBeNull();
+    expect(el.querySelector('.busbar-pe')).not.toBeNull();
 
     // Confirm zero nested interactive buttons across all states
     expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);

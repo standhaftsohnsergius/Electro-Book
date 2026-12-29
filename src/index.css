@@ -1012,7 +1012,10 @@ a:hover {
   background: linear-gradient(180deg, #fff6f5 0%, #fdeceb 100%);
 }
 
-.din-module.is-off {
+.din-module.is-off .din-module-content,
+.din-module.is-off .din-toggle-area,
+.din-module.is-off .din-label-text,
+.din-module.is-off .din-footer-tags {
   opacity: 0.72;
 }
 
@@ -2592,68 +2595,115 @@ a:hover {
 
 .enclosure-stage.has-wires {
   min-width: max-content;
-  padding: 0 24px 10px;
+  padding: 0 24px 12px;
 }
 
-/* Interactive system busbars inside unified stage */
-.rail-bus-grid {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px;
-  align-items: stretch;
-  margin-bottom: 16px;
-  padding-top: 2px;
-}
-
-.rail-bus-node {
-  position: relative;
-  z-index: 2;
+.wiring-drawer-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
-  min-width: 82px;
-  padding: 6px 7px 9px;
-  border-radius: 6px;
-  border: 1.5px solid #64748b;
-  background: #f8fafc;
-  box-shadow: 0 2px 4px rgba(15, 23, 34, 0.08);
-  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 12px;
+  border-color: rgba(198, 107, 43, 0.35);
 }
 
-.rail-bus-node.is-incomer {
-  background: #eef2f6;
-  border-color: #1e2d3d;
+.pill-btn.is-wiring-opt {
+  background: var(--copper);
+  border-color: var(--copper);
+  color: #fff;
 }
 
-.rail-bus-node.is-pe {
-  background: #f0fdf4;
-  border-color: #16a34a;
-}
-
-.rail-bus-node.is-n {
-  background: #eff6ff;
-  border-color: #1d65c1;
-}
-
-.rail-bus-title {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  font-weight: 800;
-  color: #0f172a;
-  white-space: nowrap;
-  max-width: 126px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rail-bus-pins {
+.inspector-tab-switch {
   display: flex;
-  gap: 5px;
+  gap: 6px;
+}
+
+.inspector-tab-switch .pill-btn {
+  flex: 1;
   justify-content: center;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
+/* Classic realistic busbar upgrades when wiring mode is ON */
+.enclosure-busbars {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 16px;
+}
+
+.busbar-strip {
+  position: relative;
+  z-index: 2;
+  flex-wrap: wrap;
+}
+
+.busbar-incomer {
+  flex: 0 1 auto;
+  min-width: 148px;
+  background: linear-gradient(180deg, #273445 0%, #172230 100%);
+  border: 1px solid #0f1722;
+}
+
+.busbar-screw-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
   align-items: center;
+}
+
+.busbar-screw-pin {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1.5px solid #e2c775;
+  background: linear-gradient(180deg, #f3e6b3 0%, #d4af37 55%, #b38c24 100%);
+  color: #1e293b;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-shadow: none;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.busbar-screw-pin:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 3px rgba(198, 107, 43, 0.45), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.busbar-screw-pin.is-connected {
+  border-color: #ffffff;
+}
+
+.busbar-screw-pin.is-role-pe.is-connected {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+.busbar-screw-pin.is-role-neutral.is-connected {
+  background: linear-gradient(180deg, #60a5fa 0%, #1d4ed8 100%);
+  color: #ffffff;
+}
+
+.busbar-screw-pin.is-role-phase.is-connected {
+  background: linear-gradient(180deg, #d97706 0%, #92400e 100%);
+  color: #ffffff;
+}
+
+.busbar-screw-pin.is-pending {
+  transform: scale(1.14);
+  border-color: #fff;
+  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.55);
+}
+
+.busbar-screw-pin.is-live {
+  box-shadow: 0 0 0 2.5px rgba(74, 222, 128, 0.8), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 /* Back & Front SVG wire layers */
@@ -2673,19 +2723,20 @@ a:hover {
   overflow: visible;
 }
 
+.din-ghost-layer,
+.din-wire-ghost {
+  pointer-events: none;
+}
+
 .din-wire-stub-hit {
   pointer-events: all;
   cursor: pointer;
 }
 
-.din-wire-ghost {
-  pointer-events: none;
-}
-
 /* Keep modules opaque at z-index: 2 so rear trunk tucks behind them cleanly */
 .din-rail-block {
   position: relative;
-  z-index: 0;
+  z-index: auto;
 }
 
 .din-rail-block.has-wires .din-rail-track {
@@ -2708,16 +2759,23 @@ a:hover {
 }
 
 .din-module.has-pins {
-  overflow: visible;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding-top: 15px;
+  padding-bottom: 13px;
 }
 
-/* Terminal pin strips on DIN modules (siblings of .din-select-btn & .din-lever) */
+.din-module.has-pins:hover {
+  transform: none;
+}
+
+.din-module.has-pins .din-screw-row {
+  display: none;
+}
+
+/* Machined metallic recessed screw clamps inside module bevels */
 .din-term-strip {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 2px;
+  right: 2px;
   z-index: 5;
   display: flex;
   justify-content: space-evenly;
@@ -2727,55 +2785,42 @@ a:hover {
 }
 
 .din-term-strip.is-top {
-  top: -7px;
+  top: 4px;
 }
 
 .din-term-strip.is-bottom {
-  bottom: -7px;
+  bottom: 4px;
 }
 
 .din-term-pin {
   pointer-events: auto;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 2px solid #475569;
-  background: #ffffff;
+  border: 1.5px solid #475569;
+  background:
+    linear-gradient(135deg, transparent 43%, rgba(30, 41, 59, 0.72) 44%, rgba(30, 41, 59, 0.72) 56%, transparent 57%),
+    radial-gradient(circle at 35% 32%, #f1f5f9 0%, #94a3b8 65%, #64748b 100%);
   padding: 0;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: 0 1px 2px rgba(15, 23, 34, 0.25);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.7), 0 1px 1px rgba(15, 23, 34, 0.35);
   transition: transform 110ms ease, box-shadow 110ms ease;
 }
 
 .din-term-pin:hover {
-  transform: scale(1.22);
-  box-shadow: 0 0 0 3px rgba(198, 107, 43, 0.28);
+  transform: scale(1.24);
+  box-shadow: 0 0 0 3px rgba(198, 107, 43, 0.38);
 }
 
 .din-term-strip.is-dense .din-term-pin {
-  width: 10px;
-  height: 10px;
-  border-width: 1.5px;
+  width: 9px;
+  height: 9px;
+  border-width: 1px;
 }
 
 .din-term-strip.is-dense {
   gap: 1px;
-}
-
-.din-term-pin.is-bus-pin {
-  width: auto;
-  min-width: 24px;
-  height: 19px;
-  padding: 0 5px;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 0.63rem;
-  font-weight: 800;
-  color: #0f172a;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .din-term-pin.is-role-phase { border-color: #8d4b18; }
@@ -2786,22 +2831,18 @@ a:hover {
 .din-term-pin.is-role-dc_pos { border-color: #dc2626; }
 .din-term-pin.is-role-dc_neg { border-color: #334155; }
 
-.din-term-pin.is-connected.is-role-phase { background: #c66b2b; color: #fff; }
-.din-term-pin.is-connected.is-role-neutral,
-.din-term-pin.is-connected.is-role-coil_n { background: #1d65c1; color: #fff; }
-.din-term-pin.is-connected.is-role-pe { background: #16a34a; color: #fff; }
-.din-term-pin.is-connected.is-role-coil_l { background: #d97706; color: #fff; }
-.din-term-pin.is-connected.is-role-dc_pos { background: #dc2626; color: #fff; }
-.din-term-pin.is-connected.is-role-dc_neg { background: #334155; color: #fff; }
+.din-term-pin.is-connected {
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), 0 0 0 1.5px rgba(15, 23, 34, 0.25);
+}
 
 .din-term-pin.is-pending {
-  transform: scale(1.25);
+  transform: scale(1.28);
   border-color: #c66b2b;
-  box-shadow: 0 0 0 4px rgba(198, 107, 43, 0.35);
+  box-shadow: 0 0 0 4px rgba(198, 107, 43, 0.45);
 }
 
 .din-term-pin.is-live {
-  box-shadow: 0 0 0 2.5px rgba(34, 197, 94, 0.55);
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.65);
 }
 
 /* Upgraded RCD/RCBO TEST button */
@@ -2821,9 +2862,12 @@ button.din-test-btn:hover {
   box-shadow: 0 0 0 1.5px rgba(34, 197, 94, 0.45), 0 2px 5px rgba(18, 28, 40, 0.12);
 }
 
-.din-module.is-sim-unpowered {
-  opacity: 0.6;
-  filter: grayscale(0.4);
+.din-module.is-sim-unpowered .din-module-content,
+.din-module.is-sim-unpowered .din-toggle-area,
+.din-module.is-sim-unpowered .din-label-text,
+.din-module.is-sim-unpowered .din-footer-tags {
+  opacity: 0.62;
+  filter: grayscale(0.45);
 }
 
 .din-module.is-sim-tripped {
@@ -2938,37 +2982,19 @@ button.din-test-btn:hover {
 }
 
 /* Dark theme adaptations for Stage 2 */
-[data-theme='dark'] .rail-tools-bar {
-  background: rgba(15, 23, 34, 0.62);
-  border-color: #33455d;
+[data-theme='dark'] .wiring-drawer-card {
+  border-color: rgba(240, 138, 66, 0.35);
 }
 
 [data-theme='dark'] .rail-tools-sub {
   border-top-color: #33455d;
 }
 
-[data-theme='dark'] .rail-bus-node {
-  background: #1f2d40;
-  border-color: #64748b;
-}
-
-[data-theme='dark'] .rail-bus-node.is-pe {
-  background: #112a1c;
-  border-color: #22c55e;
-}
-
-[data-theme='dark'] .rail-bus-node.is-n {
-  background: #102442;
-  border-color: #3b82f6;
-}
-
-[data-theme='dark'] .rail-bus-title {
-  color: #f1f5f9;
-}
-
 [data-theme='dark'] .din-term-pin {
-  background: #172231;
-  color: #f1f5f9;
+  background:
+    linear-gradient(135deg, transparent 43%, rgba(15, 23, 34, 0.85) 44%, rgba(15, 23, 34, 0.85) 56%, transparent 57%),
+    radial-gradient(circle at 35% 32%, #cbd5e1 0%, #64748b 65%, #475569 100%);
+  border-color: #94a3b8;
 }
 
 [data-theme='dark'] .din-module.is-sim-tripped {
