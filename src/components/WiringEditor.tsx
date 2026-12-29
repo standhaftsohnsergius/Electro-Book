@@ -5,9 +5,13 @@ import {
   Cable,
   CheckCircle2,
   Link2,
+  Power,
+  RotateCcw,
   Sparkles,
+  Target,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import { formatModuleCode } from '../lib/shieldEngine';
 import {
@@ -18,6 +22,7 @@ import {
   getSystemBuses,
   guessWireConductor,
   guessWireSection,
+  type LiveSimulationResult,
   type TerminalDef,
   type WiringAnalysis,
   type WiringFinding,
@@ -39,6 +44,21 @@ interface WiringEditorProps {
   onChangeWires: (nextWires: ShieldWire[]) => void;
   onAutoWire: () => void;
   onClearWires: () => void;
+  // Stage 2: Live simulator & trainer integration
+  liveSim?: LiveSimulationResult;
+  simActive?: boolean;
+  onToggleSim?: () => void;
+  simIncomerOn?: boolean;
+  onToggleIncomer?: () => void;
+  simOvervoltageL1?: boolean;
+  onToggleOvervoltageL1?: () => void;
+  simLeakModuleId?: string | null;
+  onSetLeakModule?: (id: string | null) => void;
+  onResetAllLevers?: () => void;
+  onToggleModule?: (id: string) => void;
+  selectedWireId?: string | null;
+  onSelectWire?: (id: string | null) => void;
+  onOpenTrainer?: () => void;
 }
 
 type LayerFilter = 'all' | 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'errors';
@@ -124,13 +144,32 @@ export function WiringEditor({
   onChangeWires,
   onAutoWire,
   onClearWires,
+  liveSim,
+  simActive = false,
+  onToggleSim,
+  simIncomerOn = true,
+  onToggleIncomer,
+  simOvervoltageL1 = false,
+  onToggleOvervoltageL1,
+  simLeakModuleId = null,
+  onSetLeakModule,
+  onResetAllLevers,
+  onToggleModule,
+  selectedWireId: selectedWireIdProp,
+  onSelectWire,
+  onOpenTrainer,
 }: WiringEditorProps) {
   const wires = useMemo(() => shield.wires ?? [], [shield.wires]);
 
   const [layer, setLayer] = useState<LayerFilter>('all');
   const [onlySelectedMod, setOnlySelectedMod] = useState(false);
   const [pendingFrom, setPendingFrom] = useState<WireEndpoint | null>(null);
-  const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
+  const [internalSelectedWireId, setInternalSelectedWireId] = useState<string | null>(null);
+  const selectedWireId = selectedWireIdProp !== undefined ? selectedWireIdProp : internalSelectedWireId;
+  const setSelectedWireId = (id: string | null) => {
+    setInternalSelectedWireId(id);
+    onSelectWire?.(id);
+  };
   const [highlightFinding, setHighlightFinding] = useState<WiringFinding | null>(null);
 
   // Defaults for newly created wires
@@ -391,6 +430,22 @@ export function WiringEditor({
               <Trash2 size={14} />
               Очистить провода
             </button>
+            {onToggleSim && (
+              <button
+                type="button"
+                className={`btn btn-sm ${simActive ? 'btn-copper' : ''}`}
+                onClick={onToggleSim}
+              >
+                <Zap size={14} />
+                Живой ток{simActive ? ' · ВКЛ' : ''}
+              </button>
+            )}
+            {onOpenTrainer && (
+              <button type="button" className="btn btn-sm" onClick={onOpenTrainer}>
+                <Target size={14} />
+                Тренажёр
+              </button>
+            )}
             <span className="badge badge-neutral mono">Соединений: {wires.length}</span>
             {wiringAnalysis.errorCount > 0 && (
               <span className="badge badge-danger mono">Ошибок: {wiringAnalysis.errorCount}</span>
@@ -399,6 +454,46 @@ export function WiringEditor({
               <span className="badge badge-ok mono">КЗ и ошибок нет ✓</span>
             )}
           </div>
+
+          {simActive && liveSim && (
+            <div className="sim-control-strip">
+              {onToggleIncomer && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${simIncomerOn ? 'btn-primary' : 'btn-danger'}`}
+                  onClick={onToggleIncomer}
+                >
+                  <Power size={13} />
+                  Ввод: {simIncomerOn ? 'ВКЛ' : 'ВЫКЛ'}
+                </button>
+              )}
+              {onToggleOvervoltageL1 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${simOvervoltageL1 ? 'btn-danger' : ''}`}
+                  onClick={onToggleOvervoltageL1}
+                >
+                  Скачок L1: {simOvervoltageL1 ? '275 В!' : 'норма'}
+                </button>
+              )}
+              {simLeakModuleId && onSetLeakModule && (
+                <button type="button" className="btn btn-sm btn-danger" onClick={() => onSetLeakModule(null)}>
+                  Сбросить утечку 30 мА
+                </button>
+              )}
+              {onResetAllLevers && (
+                <button type="button" className="btn btn-sm" onClick={onResetAllLevers}>
+                  <RotateCcw size={13} />
+                  Все ВКЛ
+                </button>
+              )}
+              <span className="badge badge-steel mono">Запитано: {liveSim.poweredCount}</span>
+              <span className="badge badge-copper mono">{liveSim.activeDemandKw.toFixed(1)} кВт</span>
+              {liveSim.trippedCount > 0 && (
+                <span className="badge badge-danger mono">Сработок: {liveSim.trippedCount}</span>
+              )}
+            </div>
+          )}
 
           <div className="wiring-filters">
             {([
@@ -538,6 +633,23 @@ export function WiringEditor({
                       ? '#1d65c1'
                       : '#1e2d3d';
 
+                const modLive = simActive && node.mod && liveSim ? liveSim.moduleStates.get(node.mod.id) : null;
+                const isTripped =
+                  modLive?.status === 'tripped_rcd' ||
+                  modLive?.status === 'tripped_short' ||
+                  modLive?.status === 'overvoltage_trip';
+                const isUnpowered =
+                  simActive &&
+                  modLive &&
+                  (modLive.status === 'unpowered_upstream' ||
+                    modLive.status === 'off_manual' ||
+                    modLive.status === 'coil_off');
+                const canToggle =
+                  simActive &&
+                  Boolean(onToggleModule) &&
+                  node.mod &&
+                  !['cross_module', 'terminals', 'spd'].includes(node.mod.kind);
+
                 return (
                   <g
                     key={node.id}
@@ -552,7 +664,7 @@ export function WiringEditor({
                       width={node.w}
                       height={node.h}
                       rx={6}
-                      className={`wiring-node-box ${node.isBus ? 'is-bus' : ''} ${isSelected ? 'is-selected' : ''} ${hasErr ? 'is-error' : ''}`}
+                      className={`wiring-node-box ${node.isBus ? 'is-bus' : ''} ${isSelected ? 'is-selected' : ''} ${hasErr || isTripped ? 'is-error' : ''} ${isUnpowered ? 'is-unpowered' : ''}`}
                     />
                     <rect x={node.x + 1} y={node.y + 1} width={node.w - 2} height={5} rx={3} fill={phaseColor} />
                     <text
@@ -560,7 +672,7 @@ export function WiringEditor({
                       y={node.y + (node.isBus ? 21 : 38)}
                       textAnchor="middle"
                       fontFamily="JetBrains Mono, monospace"
-                      fontSize={node.isBus ? '9.5' : '9.5'}
+                      fontSize="9.5"
                       fontWeight="800"
                       className="wiring-node-title"
                     >
@@ -584,7 +696,7 @@ export function WiringEditor({
                         return node.label.length > max ? `${node.label.slice(0, max - 1)}…` : node.label;
                       })()}
                     </text>
-                    {!node.isBus && node.mod && node.mod.cableSection ? (
+                    {!node.isBus && !simActive && node.mod && node.mod.cableSection ? (
                       <text
                         x={node.x + node.w / 2}
                         y={node.y + 74}
@@ -596,6 +708,66 @@ export function WiringEditor({
                         {`${node.mod.cableSection} мм²`}
                       </text>
                     ) : null}
+                    {modLive && node.mod && (
+                      <text
+                        x={node.x + node.w / 2}
+                        y={node.y + 72}
+                        textAnchor="middle"
+                        fontFamily="JetBrains Mono, monospace"
+                        fontSize="8.2"
+                        fontWeight="800"
+                        fill={
+                          isTripped
+                            ? '#dc2626'
+                            : modLive.status === 'powered'
+                              ? '#15803d'
+                              : modLive.status === 'coil_off'
+                                ? '#b45309'
+                                : '#64748b'
+                        }
+                      >
+                        {modLive.status === 'coil_off' ? 'КАТ 0V' : modLive.voltageDisplay}
+                      </text>
+                    )}
+                    {canToggle && node.mod && (
+                      <g
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Переключить ${node.mod.label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleModule?.(node.mod!.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onToggleModule?.(node.mod!.id);
+                          }
+                        }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <rect
+                          x={node.x + node.w / 2 - 18}
+                          y={node.y + 78}
+                          width={36}
+                          height={15}
+                          rx={4}
+                          fill={node.mod.enabled === false ? '#94a3b8' : isTripped ? '#dc2626' : '#1e2d3d'}
+                        />
+                        <text
+                          x={node.x + node.w / 2}
+                          y={node.y + 88.5}
+                          textAnchor="middle"
+                          fontFamily="JetBrains Mono, monospace"
+                          fontSize="7.4"
+                          fontWeight="800"
+                          fill="#ffffff"
+                        >
+                          {node.mod.enabled === false ? 'ВЫКЛ' : 'ВКЛ'}
+                        </text>
+                      </g>
+                    )}
                   </g>
                 );
               })}
@@ -616,14 +788,18 @@ export function WiringEditor({
                 );
                 const isSelected = w.id === selectedWireId;
                 const isErr = wiringAnalysis.errorWireIds.has(w.id);
+                const isFault = Boolean(liveSim?.faultWireIds.has(w.id));
+                const isEnergized = simActive && Boolean(liveSim?.energizedWireIds.has(w.id));
+                const isNeutralLive = simActive && Boolean(liveSim?.neutralLiveWireIds.has(w.id));
+                const isDim = simActive && !isEnergized && !isNeutralLive && !isErr && !isFault;
                 const isHi = highlightWireSet.has(w.id);
-                const color = isErr ? '#dc2626' : getConductorColor(w.conductor);
-                const strokeWidth = w.style === 'comb' ? 4.5 : isSelected || isErr || isHi ? 3.5 : 2.3;
+                const color = isErr || isFault ? '#dc2626' : getConductorColor(w.conductor);
+                const strokeWidth = w.style === 'comb' ? 4.5 : isSelected || isErr || isFault || isHi ? 3.5 : 2.3;
 
                 return (
                   <g
                     key={w.id}
-                    className={`wiring-wire-group ${isSelected ? 'is-selected' : ''} ${isErr ? 'is-error' : ''}`}
+                    className={`wiring-wire-group ${isSelected ? 'is-selected' : ''} ${isErr || isFault ? 'is-error' : ''}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedWireId(w.id);
@@ -631,11 +807,11 @@ export function WiringEditor({
                     style={{ cursor: 'pointer' }}
                   >
                     <path d={d} fill="none" stroke="transparent" strokeWidth={11} />
-                    {(isSelected || isErr || isHi) && (
+                    {(isSelected || isErr || isFault || isHi) && (
                       <path
                         d={d}
                         fill="none"
-                        stroke={isErr ? 'rgba(220, 38, 38, 0.32)' : 'rgba(198, 107, 43, 0.36)'}
+                        stroke={isErr || isFault ? 'rgba(220, 38, 38, 0.34)' : 'rgba(198, 107, 43, 0.36)'}
                         strokeWidth={strokeWidth + 4}
                         strokeLinejoin="round"
                         strokeLinecap="round"
@@ -646,9 +822,19 @@ export function WiringEditor({
                       fill="none"
                       stroke={color}
                       strokeWidth={strokeWidth}
-                      strokeDasharray={w.conductor === 'PE' ? '6,3' : w.conductor === 'PEN' ? '8,2,2,2' : undefined}
+                      strokeOpacity={isDim ? 0.28 : 1}
+                      strokeDasharray={
+                        isEnergized && w.style !== 'comb'
+                          ? '8 4'
+                          : w.conductor === 'PE'
+                            ? '6,3'
+                            : w.conductor === 'PEN'
+                              ? '8,2,2,2'
+                              : undefined
+                      }
                       strokeLinejoin="round"
                       strokeLinecap="round"
+                      className={isEnergized && w.style !== 'comb' ? 'din-wire-flow' : undefined}
                     />
                   </g>
                 );

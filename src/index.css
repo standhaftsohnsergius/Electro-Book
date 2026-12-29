@@ -2464,6 +2464,562 @@ a:hover {
   }
 }
 
+/* ==================== STAGE 2: DIN-RAIL COMPACT WIRING, GHOST PATHS, SIMULATOR & TRAINER ==================== */
+
+@keyframes wireFlowDash {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+.din-wire-flow {
+  animation: wireFlowDash 0.9s linear infinite;
+}
+
+.rail-tools-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(15, 23, 34, 0.12);
+}
+
+.rail-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-tools-sub {
+  padding-top: 7px;
+  border-top: 1px dashed rgba(15, 23, 34, 0.14);
+}
+
+.rail-tools-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.rail-tools-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  margin: 0 2px;
+  opacity: 0.5;
+}
+
+.rail-mini-pill {
+  padding: 3px 9px;
+  font-size: 0.74rem;
+}
+
+.rail-mini-select {
+  width: auto;
+  min-width: 88px;
+  padding: 3px 6px;
+  font-size: 0.74rem;
+  height: 28px;
+}
+
+.sim-control-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(198, 107, 43, 0.35);
+}
+
+.sim-events-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sim-event-pill {
+  font-size: 0.74rem;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.sim-event-pill.is-danger {
+  background: var(--danger-soft);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: hsl(4, 66%, 28%);
+}
+
+.sim-event-pill.is-warn {
+  background: var(--warn-soft);
+  border-color: rgba(185, 118, 18, 0.4);
+  color: hsl(34, 62%, 22%);
+}
+
+.sim-event-pill.is-ok {
+  background: var(--ok-soft);
+  border-color: rgba(29, 138, 75, 0.35);
+  color: hsl(152, 52%, 20%);
+}
+
+.sim-event-pill.is-info {
+  background: var(--info-soft);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: #1e40af;
+}
+
+/* Unified scrollable enclosure stage for inter-rail wires */
+.enclosure-stage-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.enclosure-stage {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.enclosure-stage.has-wires {
+  min-width: max-content;
+  padding: 0 24px 10px;
+}
+
+/* Interactive system busbars inside unified stage */
+.rail-bus-grid {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: stretch;
+  margin-bottom: 16px;
+  padding-top: 2px;
+}
+
+.rail-bus-node {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 82px;
+  padding: 6px 7px 9px;
+  border-radius: 6px;
+  border: 1.5px solid #64748b;
+  background: #f8fafc;
+  box-shadow: 0 2px 4px rgba(15, 23, 34, 0.08);
+  flex-shrink: 0;
+}
+
+.rail-bus-node.is-incomer {
+  background: #eef2f6;
+  border-color: #1e2d3d;
+}
+
+.rail-bus-node.is-pe {
+  background: #f0fdf4;
+  border-color: #16a34a;
+}
+
+.rail-bus-node.is-n {
+  background: #eff6ff;
+  border-color: #1d65c1;
+}
+
+.rail-bus-title {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  max-width: 126px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-bus-pins {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Back & Front SVG wire layers */
+.din-wires-back {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.din-wires-front {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.din-wire-stub-hit {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.din-wire-ghost {
+  pointer-events: none;
+}
+
+/* Keep modules opaque at z-index: 2 so rear trunk tucks behind them cleanly */
+.din-rail-block {
+  position: relative;
+  z-index: 0;
+}
+
+.din-rail-block.has-wires .din-rail-track {
+  overflow-x: visible;
+  padding: 14px 4px 14px;
+}
+
+.din-rail-block.has-wires .din-rail-metal {
+  padding: 18px 6px 18px;
+}
+
+.din-rail-block.has-wires .din-rail-header {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+
+.din-module {
+  z-index: 2;
+}
+
+.din-module.has-pins {
+  overflow: visible;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* Terminal pin strips on DIN modules (siblings of .din-select-btn & .din-lever) */
+.din-term-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.din-term-strip.is-top {
+  top: -7px;
+}
+
+.din-term-strip.is-bottom {
+  bottom: -7px;
+}
+
+.din-term-pin {
+  pointer-events: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #475569;
+  background: #ffffff;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 34, 0.25);
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.din-term-pin:hover {
+  transform: scale(1.22);
+  box-shadow: 0 0 0 3px rgba(198, 107, 43, 0.28);
+}
+
+.din-term-strip.is-dense .din-term-pin {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+}
+
+.din-term-strip.is-dense {
+  gap: 1px;
+}
+
+.din-term-pin.is-bus-pin {
+  width: auto;
+  min-width: 24px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  font-weight: 800;
+  color: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.din-term-pin.is-role-phase { border-color: #8d4b18; }
+.din-term-pin.is-role-neutral,
+.din-term-pin.is-role-coil_n { border-color: #1d65c1; }
+.din-term-pin.is-role-pe { border-color: #16a34a; }
+.din-term-pin.is-role-coil_l { border-color: #b45309; }
+.din-term-pin.is-role-dc_pos { border-color: #dc2626; }
+.din-term-pin.is-role-dc_neg { border-color: #334155; }
+
+.din-term-pin.is-connected.is-role-phase { background: #c66b2b; color: #fff; }
+.din-term-pin.is-connected.is-role-neutral,
+.din-term-pin.is-connected.is-role-coil_n { background: #1d65c1; color: #fff; }
+.din-term-pin.is-connected.is-role-pe { background: #16a34a; color: #fff; }
+.din-term-pin.is-connected.is-role-coil_l { background: #d97706; color: #fff; }
+.din-term-pin.is-connected.is-role-dc_pos { background: #dc2626; color: #fff; }
+.din-term-pin.is-connected.is-role-dc_neg { background: #334155; color: #fff; }
+
+.din-term-pin.is-pending {
+  transform: scale(1.25);
+  border-color: #c66b2b;
+  box-shadow: 0 0 0 4px rgba(198, 107, 43, 0.35);
+}
+
+.din-term-pin.is-live {
+  box-shadow: 0 0 0 2.5px rgba(34, 197, 94, 0.55);
+}
+
+/* Upgraded RCD/RCBO TEST button */
+button.din-test-btn {
+  padding: 0;
+  cursor: pointer;
+  line-height: 1;
+}
+
+button.din-test-btn:hover {
+  background: #fde047;
+  border-color: #ca8a04;
+}
+
+/* Stage 2 live simulation module visual states */
+.din-module.is-sim-powered {
+  box-shadow: 0 0 0 1.5px rgba(34, 197, 94, 0.45), 0 2px 5px rgba(18, 28, 40, 0.12);
+}
+
+.din-module.is-sim-unpowered {
+  opacity: 0.6;
+  filter: grayscale(0.4);
+}
+
+.din-module.is-sim-tripped {
+  border-color: #dc2626;
+  background: linear-gradient(180deg, #fff1f2 0%, #fee2e2 100%);
+  box-shadow: 0 0 0 2.5px rgba(220, 38, 38, 0.42);
+}
+
+.din-sim-badge {
+  display: inline-block;
+  margin: 1px auto 0;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.din-sim-badge.is-trip {
+  background: #dc2626;
+  color: #fff;
+}
+
+.din-sim-badge.is-coil {
+  background: #d97706;
+  color: #fff;
+}
+
+.din-led-screen.is-alert {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.wiring-node-box.is-unpowered {
+  opacity: 0.68;
+  fill: #e2e8f0;
+}
+
+/* Challenge trainer bar */
+.challenge-bar {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-color: rgba(198, 107, 43, 0.42);
+  background: var(--bg-surface);
+}
+
+.challenge-bar.is-solved {
+  border-color: var(--ok);
+}
+
+.challenge-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.challenge-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+}
+
+.challenge-pills > * {
+  flex-shrink: 0;
+}
+
+.challenge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.challenge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.challenge-solved-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+}
+
+/* Inspector per-module terminal buttons & selected wire card */
+.inspector-term-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.inspector-term-btn {
+  padding: 3px 7px;
+  font-size: 0.72rem;
+  gap: 4px;
+}
+
+.wire-inspector-card {
+  border-color: var(--copper);
+  box-shadow: 0 0 0 2px rgba(198, 107, 43, 0.14);
+}
+
+/* Dark theme adaptations for Stage 2 */
+[data-theme='dark'] .rail-tools-bar {
+  background: rgba(15, 23, 34, 0.62);
+  border-color: #33455d;
+}
+
+[data-theme='dark'] .rail-tools-sub {
+  border-top-color: #33455d;
+}
+
+[data-theme='dark'] .rail-bus-node {
+  background: #1f2d40;
+  border-color: #64748b;
+}
+
+[data-theme='dark'] .rail-bus-node.is-pe {
+  background: #112a1c;
+  border-color: #22c55e;
+}
+
+[data-theme='dark'] .rail-bus-node.is-n {
+  background: #102442;
+  border-color: #3b82f6;
+}
+
+[data-theme='dark'] .rail-bus-title {
+  color: #f1f5f9;
+}
+
+[data-theme='dark'] .din-term-pin {
+  background: #172231;
+  color: #f1f5f9;
+}
+
+[data-theme='dark'] .din-module.is-sim-tripped {
+  background: linear-gradient(180deg, #4c1118 0%, #340c11 100%);
+  border-color: #f87171;
+}
+
+[data-theme='dark'] .sim-event-pill.is-danger {
+  color: #fee2e2;
+}
+
+[data-theme='dark'] .sim-event-pill.is-warn {
+  color: #fef3c7;
+}
+
+[data-theme='dark'] .sim-event-pill.is-ok {
+  color: #dcfce7;
+}
+
+[data-theme='dark'] .sim-event-pill.is-info {
+  color: #dbeafe;
+}
+
+@media (max-width: 720px) {
+  .rail-tools-sub {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 3px;
+  }
+
+  .rail-tools-sub::-webkit-scrollbar {
+    display: none;
+  }
+
+  .rail-tools-sub > * {
+    flex-shrink: 0;
+  }
+
+  .rail-mini-select {
+    font-size: 16px;
+    height: auto;
+    padding: 4px 8px;
+  }
+
+  .enclosure-stage.has-wires {
+    padding: 0 14px 8px;
+  }
+}
+
 /* ==================== PRINT MODE (SLD, SCHEDULE, BOM, 18mm STICKERS) ==================== */
 
 @media print {

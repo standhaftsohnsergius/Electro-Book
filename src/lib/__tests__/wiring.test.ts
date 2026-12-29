@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { SHIELD_PRESETS } from '../../data/shieldPresets';
+import { isChallengeSolved, WIRING_CHALLENGES } from '../../data/wiringChallenges';
 import { decodeShieldFromShareParam, encodeShieldToShareParam, validateAndNormalizeShield } from '../shieldStorage';
-import { generateAutoWiring, rcdNBusId, SYS_INCOMER, SYS_N_MAIN, SYS_PE, validateWiring } from '../wiringEngine';
+import {
+  generateAutoWiring,
+  rcdNBusId,
+  simulateLiveWiring,
+  SYS_INCOMER,
+  SYS_N_MAIN,
+  SYS_PE,
+  validateWiring,
+} from '../wiringEngine';
 import type { ShieldConfig, ShieldWire } from '../../types/electrical';
 
 function withWires(shield: ShieldConfig, wires: ShieldWire[]): ShieldConfig {
@@ -135,3 +144,92 @@ describe('wiringEngine graph validator', () => {
     }
   });
 });
+
+describe('Stage 2 simulateLiveWiring', () => {
+  it('simulates zero live trips on all 4 non-empty built-in presets when auto-wired', () => {
+    const nonEmpty = SHIELD_PRESETS.filter((p) => p.modules.length > 0);
+    for (const preset of nonEmpty) {
+      const wired = withWires(preset, generateAutoWiring(preset));
+      const sim = simulateLiveWiring(wired);
+      expect(sim.trippedCount, `Unexpected live trip in ${preset.id}: ${sim.events.map((e) => e.title).join('; ')}`).toBe(0);
+      expect(sim.poweredCount).toBeGreaterThan(0);
+    }
+  });
+
+  it('drops master contactor coil when automation MCB is off while keeping 24/7 lines powered', () => {
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const wired = withWires(home, generateAutoWiring(home));
+    const toggled: ShieldConfig = {
+      ...wired,
+      modules: wired.modules.map((m) => (m.id === 'h-mcb-auto' ? { ...m, enabled: false } : m)),
+    };
+    const sim = simulateLiveWiring(toggled);
+    expect(sim.moduleStates.get('h-km-master')?.status).toBe('coil_off');
+    expect(sim.moduleStates.get('h-rcd-l1')?.status).toBe('unpowered_upstream');
+    expect(sim.moduleStates.get('h-rcbo-fridge')?.status).toBe('powered');
+    expect(sim.moduleStates.get('h-mcb-net')?.status).toBe('powered');
+  });
+
+  it('trips voltage relay h-vr1 on L1 275V overvoltage while keeping L2/L3 powered', () => {
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const wired = withWires(home, generateAutoWiring(home));
+    const sim = simulateLiveWiring(wired, { phaseVoltages: { L1: 275, L2: 230, L3: 232 } });
+    expect(sim.moduleStates.get('h-vr1')?.status).toBe('overvoltage_trip');
+    expect(sim.moduleStates.get('h-vr2')?.status).toBe('powered');
+    expect(sim.moduleStates.get('h-vr3')?.status).toBe('powered');
+    expect(sim.moduleStates.get('h-rcbo-fridge')?.status).toBe('unpowered_upstream');
+  });
+
+  it('trips upstream 30mA RCD on leakage test and warns on unprotected MCB', () => {
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const wired = withWires(home, generateAutoWiring(home));
+    const protectedLeak = simulateLiveWiring(wired, { leakTestModuleId: 'h-mcb-l1-2' });
+    expect(protectedLeak.moduleStates.get('h-rcd-l1')?.status).toBe('tripped_rcd');
+    expect(protectedLeak.events.some((e) => e.id.startsWith('sim-leak-ok-'))).toBe(true);
+
+    // Build an unprotected MCB directly from incomer
+    const unprotected: ShieldConfig = {
+      id: 'unprot',
+      name: 'Unprot',
+      description: '',
+      phases: 1,
+      earthing: 'TN-C-S',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'u-mcb', kind: 'mcb', railIndex: 0, label: 'Без УЗО', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', enabled: true },
+      ],
+      wires: [
+        { id: 'uw1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: 'u-mcb', terminalId: 'L_in' }, conductor: 'L1', sectionMm2: 6 },
+      ],
+    };
+    const badLeak = simulateLiveWiring(unprotected, { leakTestModuleId: 'u-mcb' });
+    expect(badLeak.events.some((e) => e.id === 'sim-leak-danger-u-mcb')).toBe(true);
+  });
+});
+
+describe('Stage 2 WIRING_CHALLENGES trainer', () => {
+  it('starts every challenge unsolved and solves cleanly when auto-wired correctly', () => {
+    expect(WIRING_CHALLENGES.length).toBe(6);
+    for (const ch of WIRING_CHALLENGES) {
+      const broken = ch.buildShield();
+      const brokenVal = validateWiring(broken);
+      const brokenSim = simulateLiveWiring(broken);
+      expect(
+        isChallengeSolved(broken, brokenVal, brokenSim),
+        `Challenge ${ch.id} should NOT start solved`,
+      ).toBe(false);
+
+      const fixed = withWires(broken, generateAutoWiring(broken));
+      const fixedVal = validateWiring(fixed);
+      const fixedSim = simulateLiveWiring(fixed);
+      expect(
+        isChallengeSolved(fixed, fixedVal, fixedSim),
+        `Challenge ${ch.id} failed to solve on auto-wire: err=${fixedVal.errorCount}, warn=${fixedVal.warningCount}, trip=${fixedSim.trippedCount} (${fixedVal.findings.map((f) => f.id).join(', ')})`,
+      ).toBe(true);
+    }
+  });
+});
+

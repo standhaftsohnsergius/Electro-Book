@@ -19,15 +19,19 @@ import {
   HelpCircle,
   Layers,
   Plus,
+  Power,
   Printer,
   QrCode,
   Redo2,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
+  Target,
   Trash2,
   Undo2,
   Upload,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -42,6 +46,11 @@ import {
 } from '../data/enclosures';
 import { getRecForModuleKind } from '../data/manufacturers';
 import { PALETTE_TEMPLATES, SHIELD_PRESETS } from '../data/shieldPresets';
+import {
+  isChallengeSolved,
+  WIRING_CHALLENGES,
+  type WiringChallenge,
+} from '../data/wiringChallenges';
 import {
   analyzeShield,
   bomToMarkdown,
@@ -59,8 +68,15 @@ import {
 } from '../lib/shieldStorage';
 import {
   generateAutoWiring,
+  getConductorColor,
+  getModuleTerminals,
+  getNodeDisplayLabel,
   getNodeTerminals,
+  getSystemBuses,
+  guessWireConductor,
+  guessWireSection,
   rcdNBusId,
+  simulateLiveWiring,
   validateWiring,
 } from '../lib/wiringEngine';
 import type {
@@ -74,13 +90,22 @@ import type {
   ShieldPurpose,
   ShieldWire,
   TripCurve,
+  WireConductor,
+  WireEndpoint,
+  WireStyle,
 } from '../types/electrical';
+import { DinRailWiringOverlay, type GhostMode } from './DinRailWiringOverlay';
 import { DoorSchedule } from './DoorSchedule';
 import { ShareShieldModal } from './ShareShieldModal';
 import { SingleLineDiagram } from './SingleLineDiagram';
+import { WiringChallengeBar } from './WiringChallengeBar';
 import { WiringEditor } from './WiringEditor';
 
 type BuilderView = 'rails' | 'wiring' | 'singleline' | 'schedule' | 'audit' | 'bom' | 'stickers';
+type RailLayerFilter = 'all' | 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'errors';
+
+const CONDUCTOR_OPTIONS: WireConductor[] = ['L1', 'L2', 'L3', 'N', 'PE', 'PEN', 'DC+', 'DC-'];
+const SECTION_OPTIONS = [1.5, 2.5, 4, 6, 10, 16];
 
 const MAX_HISTORY = 40;
 
@@ -141,6 +166,26 @@ export function ShieldBuilder() {
   const [dragOverRail, setDragOverRail] = useState<number | null>(null);
   const [dragOverModId, setDragOverModId] = useState<string | null>(null);
 
+  // Direct DIN-rail wiring & ghost-path state
+  const [railWiringOpen, setRailWiringOpen] = useState<boolean>(() => Boolean(initialData.shield.wires?.length));
+  const [ghostMode, setGhostMode] = useState<GhostMode>('auto');
+  const [railLayer, setRailLayer] = useState<RailLayerFilter>('all');
+  const [railPendingFrom, setRailPendingFrom] = useState<WireEndpoint | null>(null);
+  const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
+  const [hoveredModuleId, setHoveredModuleId] = useState<string | null>(null);
+  const [newWireConductor, setNewWireConductor] = useState<WireConductor | 'auto'>('auto');
+  const [newWireSection, setNewWireSection] = useState<number | 'auto'>('auto');
+  const [newWireStyle, setNewWireStyle] = useState<WireStyle>('wire');
+
+  // Stage 2: Live circuit simulator & fault trainer state
+  const [simActive, setSimActive] = useState(false);
+  const [simIncomerOn, setSimIncomerOn] = useState(true);
+  const [simOvervoltageL1, setSimOvervoltageL1] = useState(false);
+  const [simLeakModuleId, setSimLeakModuleId] = useState<string | null>(null);
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [stashedUserShield, setStashedUserShield] = useState<ShieldConfig | null>(null);
+  const [solvedChallengeIds, setSolvedChallengeIds] = useState<string[]>([]);
+
   // BOM pricing state
   const [priceTier, setPriceTier] = useState<PriceTier>('standard');
   const [priceOverrides, setPriceOverrides] = useState<Record<string, number>>({});
@@ -181,6 +226,7 @@ export function ShieldBuilder() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const railStageRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -223,9 +269,12 @@ export function ShieldBuilder() {
     });
   }, []);
 
-  // Keyboard shortcuts for Undo / Redo
+  // Keyboard shortcuts for Undo / Redo / Escape pending wire
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setRailPendingFrom(null);
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
@@ -273,6 +322,52 @@ export function ShieldBuilder() {
 
   const analysis = useMemo(() => analyzeShield(shield), [shield]);
   const wiringAnalysis = useMemo(() => validateWiring(shield), [shield]);
+  const liveSim = useMemo(
+    () =>
+      simulateLiveWiring(shield, {
+        incomerOn: simIncomerOn,
+        phaseVoltages: { L1: simOvervoltageL1 ? 275 : 231, L2: 230, L3: 232 },
+        leakTestModuleId: simLeakModuleId,
+      }),
+    [shield, simIncomerOn, simOvervoltageL1, simLeakModuleId],
+  );
+  const systemBuses = useMemo(() => getSystemBuses(shield), [shield]);
+  const wiresList = useMemo(() => shield.wires ?? [], [shield.wires]);
+  const showRailWires = railWiringOpen || wiresList.length > 0;
+
+  const visibleRailWires = useMemo(() => {
+    return wiresList.filter((w) => {
+      if (railLayer === 'all') return true;
+      if (railLayer === 'errors') {
+        return wiringAnalysis.errorWireIds.has(w.id) || liveSim.faultWireIds.has(w.id);
+      }
+      if (railLayer === 'PE') return w.conductor === 'PE' || w.conductor === 'PEN';
+      return w.conductor === railLayer;
+    });
+  }, [wiresList, railLayer, wiringAnalysis.errorWireIds, liveSim.faultWireIds]);
+
+  const selectedWire = useMemo(
+    () => wiresList.find((w) => w.id === selectedWireId) ?? null,
+    [wiresList, selectedWireId],
+  );
+
+  const activeChallenge = useMemo(
+    () => (activeChallengeId ? WIRING_CHALLENGES.find((c) => c.id === activeChallengeId) ?? null : null),
+    [activeChallengeId],
+  );
+
+  const isCurrentChallengeSolved = useMemo(
+    () => Boolean(activeChallenge && isChallengeSolved(shield, wiringAnalysis, liveSim)),
+    [activeChallenge, shield, wiringAnalysis, liveSim],
+  );
+
+  const effectiveSolvedIds = useMemo(() => {
+    if (activeChallenge && isCurrentChallengeSolved && !solvedChallengeIds.includes(activeChallenge.id)) {
+      return [...solvedChallengeIds, activeChallenge.id];
+    }
+    return solvedChallengeIds;
+  }, [activeChallenge, isCurrentChallengeSolved, solvedChallengeIds]);
+
   const bom = useMemo(() => generateBom(shield, analysis), [shield, analysis]);
   const matchingEnclosures = useMemo(() => getMatchingEnclosures(shield, analysis), [shield, analysis]);
   const bomCost = useMemo(
@@ -304,6 +399,10 @@ export function ShieldBuilder() {
     const copy = cloneShield(preset);
     commitShield(() => copy);
     setSelectedId(copy.modules[0]?.id ?? null);
+    setSelectedWireId(null);
+    setRailPendingFrom(null);
+    setSimLeakModuleId(null);
+    setActiveChallengeId(null);
     setTargetRail(0);
     setPriceOverrides({});
     showToast(`Загружен шаблон: ${preset.name}`);
@@ -334,12 +433,156 @@ export function ShieldBuilder() {
       ...prev,
       wires: generateAutoWiring(prev),
     }));
+    setRailWiringOpen(true);
+    setRailPendingFrom(null);
+    setSelectedWireId(null);
     showToast('Авторазводка проводов выполнена!');
   };
 
   const handleClearWires = () => {
     commitShield((prev) => ({ ...prev, wires: undefined }));
+    setSelectedWireId(null);
+    setRailPendingFrom(null);
+    setSimLeakModuleId(null);
     showToast('Все провода удалены');
+  };
+
+  const createRailWire = (from: WireEndpoint, to: WireEndpoint) => {
+    if (from.nodeId === to.nodeId && from.terminalId === to.terminalId) return;
+    const exists = wiresList.some(
+      (w) =>
+        (w.from.nodeId === from.nodeId &&
+          w.from.terminalId === from.terminalId &&
+          w.to.nodeId === to.nodeId &&
+          w.to.terminalId === to.terminalId) ||
+        (w.from.nodeId === to.nodeId &&
+          w.from.terminalId === to.terminalId &&
+          w.to.nodeId === from.nodeId &&
+          w.to.terminalId === from.terminalId),
+    );
+    if (exists) {
+      setRailPendingFrom(null);
+      showToast('Такое соединение уже существует');
+      return;
+    }
+    const conductor =
+      newWireConductor === 'auto' ? guessWireConductor(shield, from, to) : newWireConductor;
+    const sectionMm2 =
+      newWireSection === 'auto' ? guessWireSection(shield, from, to, conductor) : newWireSection;
+    const newWire: ShieldWire = {
+      id: `w-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      from,
+      to,
+      conductor,
+      sectionMm2,
+      style: newWireStyle,
+    };
+    handleChangeWires([...wiresList, newWire]);
+    setSelectedWireId(newWire.id);
+    setRailPendingFrom(null);
+    showToast(`Соединено: ${conductor} ${sectionMm2} мм²`);
+  };
+
+  const handleRailTerminalTap = (nodeId: string, terminalId: string) => {
+    const ep: WireEndpoint = { nodeId, terminalId };
+    if (!railPendingFrom) {
+      setRailPendingFrom(ep);
+      setSelectedWireId(null);
+      if (!nodeId.startsWith('sys:')) setSelectedId(nodeId);
+      return;
+    }
+    if (railPendingFrom.nodeId === nodeId && railPendingFrom.terminalId === terminalId) {
+      setRailPendingFrom(null);
+      return;
+    }
+    createRailWire(railPendingFrom, ep);
+  };
+
+  const updateWireById = (id: string, patch: Partial<ShieldWire>) => {
+    handleChangeWires(wiresList.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  };
+
+  const deleteWireById = (id: string) => {
+    handleChangeWires(wiresList.filter((w) => w.id !== id));
+    if (selectedWireId === id) setSelectedWireId(null);
+  };
+
+  const handleToggleSim = () => {
+    if (!simActive) {
+      if (!shield.wires || shield.wires.length === 0) {
+        commitShield((prev) => ({
+          ...prev,
+          wires: generateAutoWiring(prev),
+        }));
+        setRailWiringOpen(true);
+        showToast('Выполнена авторазводка для живой симуляции — переключайте тумблеры!');
+      } else {
+        setRailWiringOpen(true);
+      }
+      setSimIncomerOn(true);
+      setSimActive(true);
+    } else {
+      setSimActive(false);
+      setSimLeakModuleId(null);
+      setSimOvervoltageL1(false);
+    }
+  };
+
+  const handleResetAllLevers = () => {
+    commitShield((prev) => ({
+      ...prev,
+      modules: prev.modules.map((m) => ({ ...m, enabled: true })),
+    }));
+    setSimIncomerOn(true);
+    setSimOvervoltageL1(false);
+    setSimLeakModuleId(null);
+    showToast('Все тумблеры переведены в положение ВКЛ');
+  };
+
+  const handleOpenChallenge = (challenge?: WiringChallenge) => {
+    const target = challenge ?? WIRING_CHALLENGES[0];
+    if (activeChallenge && isCurrentChallengeSolved) {
+      setSolvedChallengeIds(effectiveSolvedIds);
+    }
+    if (!activeChallengeId) {
+      setStashedUserShield(cloneShield(shield));
+    }
+    const built = target.buildShield();
+    setShieldState(built);
+    setActiveChallengeId(target.id);
+    setSelectedId(target.focusNodeIds.find((id) => !id.startsWith('sys:')) ?? built.modules[0]?.id ?? null);
+    setSelectedWireId(null);
+    setRailPendingFrom(null);
+    setRailWiringOpen(true);
+    setSimActive(true);
+    setSimIncomerOn(true);
+    setSimOvervoltageL1(false);
+    setSimLeakModuleId(null);
+    showToast(`Задача #${target.num}: ${target.title}`);
+  };
+
+  const handleExitTrainer = () => {
+    if (activeChallenge && isCurrentChallengeSolved) {
+      setSolvedChallengeIds(effectiveSolvedIds);
+    }
+    if (stashedUserShield) {
+      setShieldState(stashedUserShield);
+      setSelectedId(stashedUserShield.modules[0]?.id ?? null);
+    }
+    setStashedUserShield(null);
+    setActiveChallengeId(null);
+    setSelectedWireId(null);
+    setRailPendingFrom(null);
+    setSimLeakModuleId(null);
+    setSimOvervoltageL1(false);
+    showToast('Возврат к вашему щиту');
+  };
+
+  const handleToggleModuleEnabled = (id: string) => {
+    const mod = shield.modules.find((m) => m.id === id);
+    if (!mod) return;
+    const isOff = mod.enabled === false;
+    updateModule(id, { enabled: isOff });
   };
 
   const updateShieldField = <K extends keyof ShieldConfig>(key: K, value: ShieldConfig[K]) => {
@@ -874,6 +1117,24 @@ export function ShieldBuilder() {
         </div>
       )}
 
+      {activeChallenge && (activeView === 'rails' || activeView === 'wiring') && (
+        <WiringChallengeBar
+          activeChallenge={activeChallenge}
+          solvedIds={effectiveSolvedIds}
+          shield={shield}
+          wiringAnalysis={wiringAnalysis}
+          liveSim={liveSim}
+          onSelectChallenge={(ch) => handleOpenChallenge(ch)}
+          onFocusNode={(nodeId) => {
+            if (!nodeId.startsWith('sys:')) setSelectedId(nodeId);
+            setRailWiringOpen(true);
+            setHoveredModuleId(nodeId);
+            window.setTimeout(() => setHoveredModuleId((prev) => (prev === nodeId ? null : prev)), 2500);
+          }}
+          onExit={handleExitTrainer}
+        />
+      )}
+
       {/* VIEW 1: DIN RAILS + INSPECTOR */}
       {activeView === 'rails' && (
         <div className="builder-grid builder-non-print">
@@ -939,246 +1200,622 @@ export function ShieldBuilder() {
                 </span>
               </div>
 
-              <div className="enclosure-busbars">
-                <div className="busbar-strip busbar-pe">
-                  <span>Шина PE ({shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})</span>
-                  <span>⏚</span>
-                </div>
-                <div className="busbar-strip busbar-n">
-                  <span>Шины N: 1 вводная + {rcdList.length} изолир. под УЗО</span>
-                  <span>N</span>
-                </div>
-              </div>
-
-              {Array.from({ length: shield.railCount }, (_, railIdx) => {
-                const railMods = shield.modules.filter((m) => m.railIndex === railIdx);
-                const used = analysis.railUsage[railIdx] ?? 0;
-                const free = shield.modulesPerRail - used;
-                const isOverflow = free < 0;
-
-                return (
-                  <div
-                    key={railIdx}
-                    className={`din-rail-block ${isOverflow ? 'din-rail-overflow' : ''} ${dragOverRail === railIdx ? 'is-drag-over' : ''}`}
-                    onClick={() => setTargetRail(railIdx)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverRail(railIdx);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverRail === railIdx) setDragOverRail(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const src = e.dataTransfer.getData('text/plain') || draggingId;
-                      if (src) moveModuleDrop(src, railIdx, null);
-                      setDraggingId(null);
-                      setDragOverRail(null);
-                      setDragOverModId(null);
+              {/* Compact Rail Wiring + Stage 2 Live Simulator Toolbar */}
+              <div className="rail-tools-bar">
+                <div className="rail-tools-row">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showRailWires ? 'btn-primary' : ''}`}
+                    onClick={() => {
+                      if (wiresList.length > 0) {
+                        setRailWiringOpen((v) => !v);
+                      } else {
+                        setRailWiringOpen((v) => !v);
+                      }
                     }}
                   >
-                    <div className="din-rail-header">
-                      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px' }}>
-                        <strong className="mono" style={{ whiteSpace: 'nowrap' }}>DIN-рейка #{railIdx + 1}</strong>
-                        <span className={`badge ${isOverflow ? 'badge-danger' : 'badge-neutral'} mono`} style={{ whiteSpace: 'nowrap' }}>
-                          {used} / {shield.modulesPerRail} M
-                        </span>
-                        {targetRail === railIdx && (
-                          <span className="badge badge-copper" style={{ whiteSpace: 'nowrap' }}>Активна для добавления</span>
-                        )}
-                      </div>
-                      <span className="mono" style={{ fontSize: '0.74rem' }}>
-                        {isOverflow ? `Перебор на ${Math.abs(free)} M!` : `Свободно ${free} M`}
+                    <Cable size={14} />
+                    Провода на рейке
+                    {wiresList.length > 0 && (
+                      <span className="badge badge-neutral mono" style={{ padding: '0 5px', fontSize: '0.68rem' }}>
+                        {wiresList.length}
                       </span>
+                    )}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={handleAutoWire}>
+                    <Sparkles size={14} />
+                    Авторазводка
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${simActive ? 'btn-copper' : ''}`}
+                    onClick={handleToggleSim}
+                  >
+                    <Zap size={14} />
+                    Живой ток{simActive ? ' · ВКЛ' : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${activeChallengeId ? 'btn-primary' : ''}`}
+                    onClick={() => (activeChallengeId ? handleExitTrainer() : handleOpenChallenge())}
+                  >
+                    <Target size={14} />
+                    {activeChallengeId ? 'Выйти из тренажёра' : 'Тренажёр'}
+                  </button>
+                  {wiresList.length > 0 && (
+                    wiringAnalysis.errorCount > 0 ? (
+                      <span className="badge badge-danger mono">Ошибок проводки: {wiringAnalysis.errorCount}</span>
+                    ) : (
+                      <span className="badge badge-ok mono">КЗ и ошибок нет ✓</span>
+                    )
+                  )}
+                </div>
+
+                {showRailWires && (
+                  <div className="rail-tools-row rail-tools-sub">
+                    <span className="rail-tools-label">Призрачный путь:</span>
+                    {([
+                      ['auto', 'Авто'],
+                      ['all', 'Все'],
+                      ['stubs', 'Только клеммы'],
+                    ] as [GhostMode, string][]).map(([mode, lbl]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        className={`pill-btn rail-mini-pill ${ghostMode === mode ? 'active' : ''}`}
+                        onClick={() => setGhostMode(mode)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                    <span className="rail-tools-sep" aria-hidden="true" />
+                    {([
+                      ['all', 'Все'],
+                      ['L1', 'L1'],
+                      ['L2', 'L2'],
+                      ['L3', 'L3'],
+                      ['N', 'N'],
+                      ['PE', 'PE'],
+                      ['errors', `Ошибки (${wiringAnalysis.errorWireIds.size + liveSim.faultWireIds.size})`],
+                    ] as [RailLayerFilter, string][]).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={`pill-btn rail-mini-pill ${railLayer === k ? 'active' : ''}`}
+                        onClick={() => setRailLayer(k)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                    <span className="rail-tools-sep" aria-hidden="true" />
+                    <select
+                      className="select mono rail-mini-select"
+                      aria-label="Цвет нового провода"
+                      value={newWireConductor}
+                      onChange={(e) => setNewWireConductor(e.target.value as WireConductor | 'auto')}
+                    >
+                      <option value="auto">Цвет: Авто</option>
+                      {CONDUCTOR_OPTIONS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <select
+                      className="select mono rail-mini-select"
+                      aria-label="Сечение нового провода"
+                      value={newWireSection}
+                      onChange={(e) => setNewWireSection(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                    >
+                      <option value="auto">ПуГВ: Авто</option>
+                      {SECTION_OPTIONS.map((s) => (
+                        <option key={s} value={s}>{s} мм²</option>
+                      ))}
+                    </select>
+                    <select
+                      className="select rail-mini-select"
+                      aria-label="Тип перемычки"
+                      value={newWireStyle}
+                      onChange={(e) => setNewWireStyle(e.target.value as WireStyle)}
+                    >
+                      <option value="wire">ПуГВ</option>
+                      <option value="comb">Гребёнка</option>
+                    </select>
+                    {wiresList.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-icon btn-sm"
+                        title="Очистить все провода"
+                        aria-label="Очистить все провода"
+                        onClick={handleClearWires}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {simActive && (
+                  <div className="sim-control-strip">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${simIncomerOn ? 'btn-primary' : 'btn-danger'}`}
+                      onClick={() => setSimIncomerOn((v) => !v)}
+                    >
+                      <Power size={13} />
+                      Ввод сети: {simIncomerOn ? 'ВКЛ' : 'ВЫКЛ'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${simOvervoltageL1 ? 'btn-danger' : ''}`}
+                      onClick={() => setSimOvervoltageL1((v) => !v)}
+                    >
+                      Скачок L1: {simOvervoltageL1 ? '275 В!' : 'норма'}
+                    </button>
+                    {simLeakModuleId && (
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => setSimLeakModuleId(null)}>
+                        Сбросить утечку 30 мА
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" onClick={handleResetAllLevers}>
+                      <RotateCcw size={13} />
+                      Все ВКЛ
+                    </button>
+                    <span className="badge badge-steel mono">Запитано: {liveSim.poweredCount}</span>
+                    <span className="badge badge-copper mono">{liveSim.activeDemandKw.toFixed(1)} кВт</span>
+                    {liveSim.trippedCount > 0 && (
+                      <span className="badge badge-danger mono">Сработок: {liveSim.trippedCount}</span>
+                    )}
+                  </div>
+                )}
+
+                {simActive && liveSim.events.length > 0 && (
+                  <div className="sim-events-strip">
+                    {liveSim.events.slice(0, 4).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className={`sim-event-pill is-${ev.severity}`}
+                        title={ev.detail}
+                      >
+                        <strong>{ev.title}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {railPendingFrom && (
+                  <div className="callout info" style={{ padding: '7px 10px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ flex: 1 }}>
+                      <strong>Выберите вторую клемму</strong> (источник:{' '}
+                      <span className="mono">
+                        {getNodeDisplayLabel(shield, railPendingFrom.nodeId)} · {railPendingFrom.terminalId}
+                      </span>
+                      )
+                    </span>
+                    <button type="button" className="btn btn-sm" onClick={() => setRailPendingFrom(null)}>
+                      <X size={13} /> Отмена
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!showRailWires && (
+                <div className="enclosure-busbars">
+                  <div className="busbar-strip busbar-pe">
+                    <span>Шина PE ({shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})</span>
+                    <span>⏚</span>
+                  </div>
+                  <div className="busbar-strip busbar-n">
+                    <span>Шины N: 1 вводная + {rcdList.length} изолир. под УЗО</span>
+                    <span>N</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="enclosure-stage-scroll">
+                <div ref={railStageRef} className={`enclosure-stage ${showRailWires ? 'has-wires' : ''}`}>
+                  {showRailWires && (
+                    <div className="rail-bus-grid" data-bus-band="1">
+                      {systemBuses.map((bus) => {
+                        const busCls =
+                          bus.kind === 'pe'
+                            ? 'is-pe'
+                            : bus.kind === 'n_main' || bus.kind === 'n_rcd'
+                              ? 'is-n'
+                              : 'is-incomer';
+                        return (
+                          <div key={bus.id} className={`rail-bus-node ${busCls}`}>
+                            <div className="rail-bus-title" title={bus.label}>{bus.label}</div>
+                            <div className="rail-bus-pins">
+                              {bus.terminals.map((t) => {
+                                const tKey = `${bus.id}::${t.id}`;
+                                const isPending =
+                                  railPendingFrom?.nodeId === bus.id && railPendingFrom.terminalId === t.id;
+                                const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
+                                const isLive = simActive && liveSim.energizedTerminals.has(tKey);
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    className={`din-term-pin is-bus-pin is-role-${t.role} ${isConn ? 'is-connected' : ''} ${isPending ? 'is-pending' : ''} ${isLive ? 'is-live' : ''}`}
+                                    data-term-key={tKey}
+                                    data-term-side="bottom"
+                                    data-rail-idx="-1"
+                                    aria-label={`Клемма ${t.label} на ${bus.label}`}
+                                    title={`${bus.label} · ${t.label}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRailTerminalTap(bus.id, t.id);
+                                    }}
+                                  >
+                                    {t.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
+                  )}
 
-                    <div className="din-rail-track">
-                      <div className="din-rail-metal">
-                        {railMods.map((mod) => {
-                          const unitPx = shield.modulesPerRail >= 18 ? 48 : 56;
-                          const pxWidth = Math.max(unitPx, mod.modules * unitPx);
-                          const isSelected = mod.id === selectedId;
-                          const hasErr = errorModuleIds.has(mod.id);
-                          const isOff = mod.enabled === false;
-                          const parentRcd = mod.parentRcdId ? rcdList.find((r) => r.id === mod.parentRcdId) : undefined;
-                          const fullTooltip = [
-                            `${mod.label} — ${formatModuleCode(mod)}`,
-                            `Фаза: ${mod.phase}`,
-                            mod.cableSection ? `Кабель: ${mod.cableSection} мм²` : '',
-                            mod.powerKw ? `Мощность: ${mod.powerKw} кВт` : '',
-                            parentRcd ? `УЗО: ${parentRcd.label}` : '',
-                            mod.room ? `Помещение: ${mod.room}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' | ');
+                  {showRailWires && (
+                    <DinRailWiringOverlay
+                      stageRef={railStageRef}
+                      shield={shield}
+                      visibleWires={visibleRailWires}
+                      ghostMode={ghostMode}
+                      selectedModuleId={selectedId}
+                      hoveredModuleId={hoveredModuleId}
+                      selectedWireId={selectedWireId}
+                      pendingFrom={railPendingFrom}
+                      wiringAnalysis={wiringAnalysis}
+                      liveSim={liveSim}
+                      simActive={simActive}
+                      onSelectWire={(wid) => setSelectedWireId((prev) => (prev === wid ? null : wid))}
+                      layoutDeps={`${shield.modules.length}:${shield.railCount}:${shield.modulesPerRail}:${wiresList.length}:${showRailWires}:${railLayer}:${ghostMode}:${simActive}`}
+                    />
+                  )}
 
-                          return (
-                            <div
-                              key={mod.id}
-                              draggable
-                              style={{ width: pxWidth }}
-                              className={`din-module ${isSelected ? 'selected' : ''} ${hasErr ? 'has-error' : ''} ${isOff ? 'is-off' : ''} ${dragOverModId === mod.id ? 'drag-target' : ''}`}
-                              title={fullTooltip}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedId(mod.id);
-                                setTargetRail(railIdx);
-                              }}
-                              onDragStart={(e) => {
-                                setDraggingId(mod.id);
-                                e.dataTransfer.setData('text/plain', mod.id);
-                                e.dataTransfer.effectAllowed = 'move';
-                              }}
-                              onDragEnd={() => {
-                                setDraggingId(null);
-                                setDragOverRail(null);
-                                setDragOverModId(null);
-                              }}
-                              onDragOver={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setDragOverModId(mod.id);
-                                setDragOverRail(railIdx);
-                              }}
-                              onDrop={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                const src = e.dataTransfer.getData('text/plain') || draggingId;
-                                if (src) moveModuleDrop(src, railIdx, mod.id);
-                                setDraggingId(null);
-                                setDragOverRail(null);
-                                setDragOverModId(null);
-                              }}
-                            >
-                              {/* Full-card accessible overlay button (sibling of lever button — 0 nested buttons) */}
-                              <button
-                                type="button"
-                                className="din-select-btn"
-                                draggable={false}
-                                aria-label={`Выбрать ${mod.label} (${formatModuleCode(mod)})`}
-                                aria-pressed={isSelected}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedId(mod.id);
-                                  setTargetRail(railIdx);
-                                }}
-                              />
+                  {Array.from({ length: shield.railCount }, (_, railIdx) => {
+                    const railMods = shield.modules.filter((m) => m.railIndex === railIdx);
+                    const used = analysis.railUsage[railIdx] ?? 0;
+                    const free = shield.modulesPerRail - used;
+                    const isOverflow = free < 0;
 
-                              <div className="din-module-content">
+                    return (
+                      <div
+                        key={railIdx}
+                        className={`din-rail-block ${isOverflow ? 'din-rail-overflow' : ''} ${dragOverRail === railIdx ? 'is-drag-over' : ''} ${showRailWires ? 'has-wires' : ''}`}
+                        onClick={() => setTargetRail(railIdx)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverRail(railIdx);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverRail === railIdx) setDragOverRail(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const src = e.dataTransfer.getData('text/plain') || draggingId;
+                          if (src) moveModuleDrop(src, railIdx, null);
+                          setDraggingId(null);
+                          setDragOverRail(null);
+                          setDragOverModId(null);
+                        }}
+                      >
+                        <div className="din-rail-header">
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px' }}>
+                            <strong className="mono" style={{ whiteSpace: 'nowrap' }}>DIN-рейка #{railIdx + 1}</strong>
+                            <span className={`badge ${isOverflow ? 'badge-danger' : 'badge-neutral'} mono`} style={{ whiteSpace: 'nowrap' }}>
+                              {used} / {shield.modulesPerRail} M
+                            </span>
+                            {targetRail === railIdx && (
+                              <span className="badge badge-copper" style={{ whiteSpace: 'nowrap' }}>Активна для добавления</span>
+                            )}
+                          </div>
+                          <span className="mono" style={{ fontSize: '0.74rem' }}>
+                            {isOverflow ? `Перебор на ${Math.abs(free)} M!` : `Свободно ${free} M`}
+                          </span>
+                        </div>
+
+                        <div className={`din-rail-track ${showRailWires ? 'has-wires' : ''}`}>
+                          <div className="din-rail-metal" data-rail-band={railIdx}>
+                            {railMods.map((mod) => {
+                              const unitPx = shield.modulesPerRail >= 18 ? 48 : 56;
+                              const pxWidth = Math.max(unitPx, mod.modules * unitPx);
+                              const isSelected = mod.id === selectedId;
+                              const hasErr = errorModuleIds.has(mod.id) || wiringAnalysis.errorNodeIds.has(mod.id);
+                              const isOff = mod.enabled === false;
+                              const modLive = simActive ? liveSim.moduleStates.get(mod.id) : undefined;
+                              const isTripped =
+                                modLive?.status === 'tripped_rcd' ||
+                                modLive?.status === 'tripped_short' ||
+                                modLive?.status === 'overvoltage_trip';
+                              const isSimUnpowered =
+                                simActive &&
+                                modLive &&
+                                (modLive.status === 'unpowered_upstream' ||
+                                  modLive.status === 'off_manual' ||
+                                  modLive.status === 'coil_off');
+                              const isSimPowered = simActive && modLive?.status === 'powered';
+                              const modTerms = showRailWires ? getModuleTerminals(mod) : [];
+                              const topTerms = modTerms.filter((t) => t.side === 'top');
+                              const bottomTerms = modTerms.filter((t) => t.side === 'bottom');
+                              const parentRcd = mod.parentRcdId ? rcdList.find((r) => r.id === mod.parentRcdId) : undefined;
+                              const fullTooltip = [
+                                `${mod.label} — ${formatModuleCode(mod)}`,
+                                `Фаза: ${mod.phase}`,
+                                mod.cableSection ? `Кабель: ${mod.cableSection} мм²` : '',
+                                mod.powerKw ? `Мощность: ${mod.powerKw} кВт` : '',
+                                parentRcd ? `УЗО: ${parentRcd.label}` : '',
+                                mod.room ? `Помещение: ${mod.room}` : '',
+                                modLive?.reason ? `Статус: ${modLive.reason}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' | ');
+
+                              return (
                                 <div
-                                  className="din-module-phase-strip"
-                                  style={{ background: getPhaseCssColor(mod.phase) }}
-                                />
-                                <div className="din-screw-row">
-                                  {Array.from({ length: Math.min(4, Math.max(1, mod.poles)) }).map((_, sIdx) => (
-                                    <span key={sIdx} className="din-screw" />
-                                  ))}
-                                </div>
-
-                                <div className="din-rating">
-                                  {mod.kind === 'mcb' && `${mod.curve ?? 'B'}${mod.ratedCurrent}`}
-                                  {mod.kind === 'load_switch' && `ВН ${mod.ratedCurrent}А`}
-                                  {mod.kind === 'rcd' && `УЗО ${mod.ratedCurrent}А`}
-                                  {mod.kind === 'rcbo' && `ДИФ ${mod.curve ?? 'C'}${mod.ratedCurrent}`}
-                                  {mod.kind === 'voltage_relay' && `РН ${mod.ratedCurrent}А`}
-                                  {mod.kind === 'meter' && (mod.poles >= 3 ? '3Ф ЭМ' : 'ВАР')}
-                                  {mod.kind === 'spd' && `УЗИП ${mod.poles}P`}
-                                  {mod.kind === 'contactor' && `КМ ${mod.ratedCurrent}А`}
-                                  {mod.kind === 'smart_relay' && 'SMART'}
-                                  {mod.kind === 'cross_module' && 'КРОСС'}
-                                  {mod.kind === 'terminals' && 'КЛЕММЫ'}
-                                  {mod.kind === 'priority_relay' && `ОМ ${mod.ratedCurrent}А`}
-                                  {mod.kind === 'dc_psu' && `${mod.dcOutputVolts ?? 24}V DC`}
-                                  {mod.kind === 'ats' && `I-0-II`}
-                                </div>
-                                {mod.kind === 'mcb' && mod.poles >= 2 && (
-                                  <div className="din-subtag">
-                                    {mod.poles === 2 ? '2P · L+N' : mod.poles === 4 ? '4P · 3L+N' : '3P · 3L'}
-                                  </div>
-                                )}
-                                {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
-                                  <div className="din-subtag">
-                                    {mod.rcdLeakageMa ?? 30}мА · {mod.rcdType ?? 'A'}
-                                  </div>
-                                )}
-                                {mod.kind === 'voltage_relay' && (
-                                  <div className="din-led-screen">{isOff ? 'OFF' : '231V'}</div>
-                                )}
-                                {mod.kind === 'meter' && (
-                                  <div className="din-led-screen green">
-                                    {shield.phases === 3
-                                      ? mod.modules === 1
-                                        ? `${analysis.totalDemandKw.toFixed(1)}`
-                                        : `${analysis.totalDemandKw.toFixed(1)}kW`
-                                      : '230V'}
-                                  </div>
-                                )}
-                                {mod.kind === 'dc_psu' && (
-                                  <div className="din-led-screen green">{mod.dcOutputWatts ?? 100}W</div>
-                                )}
-                                {mod.kind === 'cross_module' && (
-                                  <div className="din-subtag">L1·L2·L3·N</div>
-                                )}
-                                {mod.kind === 'terminals' && (
-                                  <div className="din-subtag">L / N / PE</div>
-                                )}
-                              </div>
-
-                              {/* Sibling toggle control — NEVER nested inside another button */}
-                              {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu'].includes(mod.kind) && (
-                                <div className="din-toggle-area">
-                                  {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
-                                    <span className="din-test-btn" title="Кнопка проверки TEST">
-                                      T
-                                    </span>
+                                  key={mod.id}
+                                  draggable
+                                  style={{ width: pxWidth }}
+                                  className={`din-module ${showRailWires ? 'has-pins' : ''} ${isSelected ? 'selected' : ''} ${hasErr ? 'has-error' : ''} ${isOff ? 'is-off' : ''} ${isSimPowered ? 'is-sim-powered' : ''} ${isSimUnpowered ? 'is-sim-unpowered' : ''} ${isTripped ? 'is-sim-tripped' : ''} ${dragOverModId === mod.id ? 'drag-target' : ''}`}
+                                  title={fullTooltip}
+                                  onMouseEnter={() => setHoveredModuleId(mod.id)}
+                                  onMouseLeave={() => setHoveredModuleId((prev) => (prev === mod.id ? null : prev))}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedId(mod.id);
+                                    setTargetRail(railIdx);
+                                  }}
+                                  onDragStart={(e) => {
+                                    setDraggingId(mod.id);
+                                    e.dataTransfer.setData('text/plain', mod.id);
+                                    e.dataTransfer.effectAllowed = 'move';
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggingId(null);
+                                    setDragOverRail(null);
+                                    setDragOverModId(null);
+                                  }}
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setDragOverModId(mod.id);
+                                    setDragOverRail(railIdx);
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const src = e.dataTransfer.getData('text/plain') || draggingId;
+                                    if (src) moveModuleDrop(src, railIdx, mod.id);
+                                    setDraggingId(null);
+                                    setDragOverRail(null);
+                                    setDragOverModId(null);
+                                  }}
+                                >
+                                  {/* Top terminal pins (siblings of .din-select-btn — 0 nested buttons) */}
+                                  {showRailWires && topTerms.length > 0 && (
+                                    <div className={`din-term-strip is-top ${pxWidth / topTerms.length < 20 ? 'is-dense' : ''}`}>
+                                      {topTerms.map((t) => {
+                                        const tKey = `${mod.id}::${t.id}`;
+                                        const isPending =
+                                          railPendingFrom?.nodeId === mod.id && railPendingFrom.terminalId === t.id;
+                                        const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
+                                        const isLive = simActive && liveSim.energizedTerminals.has(tKey);
+                                        return (
+                                          <button
+                                            key={t.id}
+                                            type="button"
+                                            className={`din-term-pin is-role-${t.role} ${isConn ? 'is-connected' : ''} ${isPending ? 'is-pending' : ''} ${isLive ? 'is-live' : ''}`}
+                                            data-term-key={tKey}
+                                            data-term-side="top"
+                                            data-rail-idx={railIdx}
+                                            aria-label={`Клемма ${t.label} (верх) на ${mod.label}`}
+                                            title={`${mod.label} · ${t.label} (верх)`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleRailTerminalTap(mod.id, t.id);
+                                            }}
+                                          />
+                                        );
+                                      })}
+                                    </div>
                                   )}
+
+                                  {/* Full-card accessible overlay button (sibling of lever/pin buttons — 0 nested buttons) */}
                                   <button
                                     type="button"
-                                    className={`din-lever ${mod.kind === 'load_switch' || mod.kind === 'ats' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${['mcb', 'load_switch', 'ats', 'contactor'].includes(mod.kind) ? (mod.poles === 2 ? 'wide-2p' : mod.poles >= 3 ? 'wide-3p' : '') : ''} ${isOff ? 'off' : ''}`}
-                                    aria-label={`Переключить ${mod.label}`}
-                                    aria-pressed={!isOff}
+                                    className="din-select-btn"
+                                    draggable={false}
+                                    aria-label={`Выбрать ${mod.label} (${formatModuleCode(mod)})`}
+                                    aria-pressed={isSelected}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setSelectedId(mod.id);
                                       setTargetRail(railIdx);
-                                      updateModule(mod.id, { enabled: isOff });
                                     }}
-                                  >
-                                    <span className="din-lever-knob" />
-                                  </button>
+                                  />
+
+                                  <div className="din-module-content">
+                                    <div
+                                      className="din-module-phase-strip"
+                                      style={{ background: getPhaseCssColor(mod.phase) }}
+                                    />
+                                    <div className="din-screw-row">
+                                      {Array.from({ length: Math.min(4, Math.max(1, mod.poles)) }).map((_, sIdx) => (
+                                        <span key={sIdx} className="din-screw" />
+                                      ))}
+                                    </div>
+
+                                    <div className="din-rating">
+                                      {mod.kind === 'mcb' && `${mod.curve ?? 'B'}${mod.ratedCurrent}`}
+                                      {mod.kind === 'load_switch' && `ВН ${mod.ratedCurrent}А`}
+                                      {mod.kind === 'rcd' && `УЗО ${mod.ratedCurrent}А`}
+                                      {mod.kind === 'rcbo' && `ДИФ ${mod.curve ?? 'C'}${mod.ratedCurrent}`}
+                                      {mod.kind === 'voltage_relay' && `РН ${mod.ratedCurrent}А`}
+                                      {mod.kind === 'meter' && (mod.poles >= 3 ? '3Ф ЭМ' : 'ВАР')}
+                                      {mod.kind === 'spd' && `УЗИП ${mod.poles}P`}
+                                      {mod.kind === 'contactor' && `КМ ${mod.ratedCurrent}А`}
+                                      {mod.kind === 'smart_relay' && 'SMART'}
+                                      {mod.kind === 'cross_module' && 'КРОСС'}
+                                      {mod.kind === 'terminals' && 'КЛЕММЫ'}
+                                      {mod.kind === 'priority_relay' && `ОМ ${mod.ratedCurrent}А`}
+                                      {mod.kind === 'dc_psu' && `${mod.dcOutputVolts ?? 24}V DC`}
+                                      {mod.kind === 'ats' && `I-0-II`}
+                                    </div>
+                                    {mod.kind === 'mcb' && mod.poles >= 2 && (
+                                      <div className="din-subtag">
+                                        {mod.poles === 2 ? '2P · L+N' : mod.poles === 4 ? '4P · 3L+N' : '3P · 3L'}
+                                      </div>
+                                    )}
+                                    {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
+                                      <div className="din-subtag">
+                                        {mod.rcdLeakageMa ?? 30}мА · {mod.rcdType ?? 'A'}
+                                      </div>
+                                    )}
+                                    {mod.kind === 'voltage_relay' && (
+                                      <div className={`din-led-screen ${modLive?.status === 'overvoltage_trip' ? 'is-alert' : ''}`}>
+                                        {simActive && modLive ? modLive.voltageDisplay : isOff ? 'OFF' : '231V'}
+                                      </div>
+                                    )}
+                                    {mod.kind === 'meter' && (
+                                      <div className="din-led-screen green">
+                                        {simActive
+                                          ? shield.phases === 3
+                                            ? mod.modules === 1
+                                              ? `${liveSim.activeDemandKw.toFixed(1)}`
+                                              : `${liveSim.activeDemandKw.toFixed(1)}kW`
+                                            : modLive?.voltageDisplay ?? '0V'
+                                          : shield.phases === 3
+                                            ? mod.modules === 1
+                                              ? `${analysis.totalDemandKw.toFixed(1)}`
+                                              : `${analysis.totalDemandKw.toFixed(1)}kW`
+                                            : '230V'}
+                                      </div>
+                                    )}
+                                    {mod.kind === 'dc_psu' && (
+                                      <div className="din-led-screen green">
+                                        {simActive && modLive?.status !== 'powered' ? '0V' : `${mod.dcOutputWatts ?? 100}W`}
+                                      </div>
+                                    )}
+                                    {mod.kind === 'cross_module' && (
+                                      <div className="din-subtag">L1·L2·L3·N</div>
+                                    )}
+                                    {mod.kind === 'terminals' && (
+                                      <div className="din-subtag">L / N / PE</div>
+                                    )}
+                                    {simActive && isTripped && (
+                                      <span className="din-sim-badge is-trip">
+                                        {modLive?.status === 'overvoltage_trip' ? '>255В!' : '⚡ TRIP!'}
+                                      </span>
+                                    )}
+                                    {simActive && modLive?.status === 'coil_off' && (
+                                      <span className="din-sim-badge is-coil">КАТ. 0В</span>
+                                    )}
+                                  </div>
+
+                                  {/* Sibling toggle control — NEVER nested inside another button */}
+                                  {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu'].includes(mod.kind) && (
+                                    <div className="din-toggle-area">
+                                      {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
+                                        <button
+                                          type="button"
+                                          className="din-test-btn"
+                                          title="Кнопка проверки TEST"
+                                          aria-label={`Кнопка TEST на ${mod.label}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setSelectedId(mod.id);
+                                            const rcdPowered = !simActive || modLive?.hasPhase;
+                                            if (rcdPowered) {
+                                              updateModule(mod.id, { enabled: false });
+                                              showToast(`Кнопка TEST: УЗО «${mod.label}» сработало — защита исправна!`);
+                                            } else {
+                                              showToast(`Кнопка TEST не сработала: на УЗО «${mod.label}» нет питания!`);
+                                            }
+                                          }}
+                                        >
+                                          T
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className={`din-lever ${mod.kind === 'load_switch' || mod.kind === 'ats' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${['mcb', 'load_switch', 'ats', 'contactor'].includes(mod.kind) ? (mod.poles === 2 ? 'wide-2p' : mod.poles >= 3 ? 'wide-3p' : '') : ''} ${isOff || isTripped ? 'off' : ''}`}
+                                        aria-label={`Переключить ${mod.label}`}
+                                        aria-pressed={!isOff && !isTripped}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedId(mod.id);
+                                          setTargetRail(railIdx);
+                                          updateModule(mod.id, { enabled: isOff });
+                                        }}
+                                      >
+                                        <span className="din-lever-knob" />
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  <div className="din-label-text">{mod.label}</div>
+
+                                  <div className="din-footer-tags">
+                                    {mod.cableSection ? (
+                                      <span className="din-micro-tag">{mod.cableSection}мм²</span>
+                                    ) : (
+                                      <span className="din-micro-tag">{mod.modules}M</span>
+                                    )}
+                                    {parentRcd && <span className="din-micro-tag">УЗО</span>}
+                                    {mod.isNonDisconnectable && <span className="din-micro-tag">24/7</span>}
+                                    {mod.loadPriority === 'non_priority' && <span className="din-micro-tag">ОМ</span>}
+                                    {(mod.supplyVoltage === 12 || mod.supplyVoltage === 24) && (
+                                      <span className="din-micro-tag">{mod.supplyVoltage}V</span>
+                                    )}
+                                    {mod.isWetZone && <span className="din-micro-tag">💧</span>}
+                                  </div>
+
+                                  {/* Bottom terminal pins */}
+                                  {showRailWires && bottomTerms.length > 0 && (
+                                    <div className={`din-term-strip is-bottom ${pxWidth / bottomTerms.length < 20 ? 'is-dense' : ''}`}>
+                                      {bottomTerms.map((t) => {
+                                        const tKey = `${mod.id}::${t.id}`;
+                                        const isPending =
+                                          railPendingFrom?.nodeId === mod.id && railPendingFrom.terminalId === t.id;
+                                        const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
+                                        const isLive = simActive && liveSim.energizedTerminals.has(tKey);
+                                        return (
+                                          <button
+                                            key={t.id}
+                                            type="button"
+                                            className={`din-term-pin is-role-${t.role} ${isConn ? 'is-connected' : ''} ${isPending ? 'is-pending' : ''} ${isLive ? 'is-live' : ''}`}
+                                            data-term-key={tKey}
+                                            data-term-side="bottom"
+                                            data-rail-idx={railIdx}
+                                            aria-label={`Клемма ${t.label} (низ) на ${mod.label}`}
+                                            title={`${mod.label} · ${t.label} (низ)`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleRailTerminalTap(mod.id, t.id);
+                                            }}
+                                          />
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
+                              );
+                            })}
 
-                              <div className="din-label-text">{mod.label}</div>
-
-                              <div className="din-footer-tags">
-                                {mod.cableSection ? (
-                                  <span className="din-micro-tag">{mod.cableSection}мм²</span>
-                                ) : (
-                                  <span className="din-micro-tag">{mod.modules}M</span>
-                                )}
-                                {parentRcd && <span className="din-micro-tag">УЗО</span>}
-                                {mod.isNonDisconnectable && <span className="din-micro-tag">24/7</span>}
-                                {mod.loadPriority === 'non_priority' && <span className="din-micro-tag">ОМ</span>}
-                                {(mod.supplyVoltage === 12 || mod.supplyVoltage === 24) && (
-                                  <span className="din-micro-tag">{mod.supplyVoltage}V</span>
-                                )}
-                                {mod.isWetZone && <span className="din-micro-tag">💧</span>}
+                            {free > 0 && (
+                              <div className="din-empty-slots">
+                                +{free} M резерв
                               </div>
-                            </div>
-                          );
-                        })}
-
-                        {free > 0 && (
-                          <div className="din-empty-slots">
-                            +{free} M резерв
+                            )}
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              </div>
               {selectedModule && (
                 <div className="mobile-selected-bar">
                   <div className="mobile-selected-info">
@@ -1242,6 +1879,98 @@ export function ShieldBuilder() {
 
           {/* Right Inspector Panel (renders immediately under enclosure on mobile <= 1040px) */}
           <aside ref={inspectorRef} className="inspector-panel" style={{ scrollMarginTop: 108 }}>
+            {selectedWire && (
+              <div className="card wire-inspector-card">
+                <div className="card-header" style={{ marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span
+                      className="wiring-color-dot"
+                      style={{
+                        background:
+                          wiringAnalysis.errorWireIds.has(selectedWire.id) || liveSim.faultWireIds.has(selectedWire.id)
+                            ? '#dc2626'
+                            : getConductorColor(selectedWire.conductor),
+                      }}
+                    />
+                    <h3 className="card-title" style={{ fontSize: '0.94rem' }}>Выбранный провод</h3>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-sm"
+                      aria-label="Снять выделение провода"
+                      onClick={() => setSelectedWireId(null)}
+                    >
+                      <X size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => deleteWireById(selectedWire.id)}
+                    >
+                      <Trash2 size={13} />
+                      Удалить
+                    </button>
+                  </div>
+                </div>
+                <div className="mono" style={{ fontSize: '0.73rem', color: 'var(--ink-secondary)', marginBottom: 8 }}>
+                  {getNodeDisplayLabel(shield, selectedWire.from.nodeId)}:{selectedWire.from.terminalId} ↔{' '}
+                  {getNodeDisplayLabel(shield, selectedWire.to.nodeId)}:{selectedWire.to.terminalId}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                  {(wiringAnalysis.errorWireIds.has(selectedWire.id) || liveSim.faultWireIds.has(selectedWire.id)) && (
+                    <span className="badge badge-danger">Ошибка / КЗ</span>
+                  )}
+                  {simActive && liveSim.energizedWireIds.has(selectedWire.id) && (
+                    <span className="badge badge-ok">Под напряжением</span>
+                  )}
+                  {simActive && !liveSim.energizedWireIds.has(selectedWire.id) && !liveSim.faultWireIds.has(selectedWire.id) && (
+                    <span className="badge badge-neutral">Обесточен / N</span>
+                  )}
+                </div>
+                <div className="inspector-fields">
+                  <div className="field">
+                    <label htmlFor="rail-wire-conductor">Проводник</label>
+                    <select
+                      id="rail-wire-conductor"
+                      className="select mono"
+                      value={selectedWire.conductor}
+                      onChange={(e) => updateWireById(selectedWire.id, { conductor: e.target.value as WireConductor })}
+                    >
+                      {CONDUCTOR_OPTIONS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rail-wire-section">Сечение (мм²)</label>
+                    <select
+                      id="rail-wire-section"
+                      className="select mono"
+                      value={selectedWire.sectionMm2}
+                      onChange={(e) => updateWireById(selectedWire.id, { sectionMm2: Number(e.target.value) })}
+                    >
+                      {SECTION_OPTIONS.map((s) => (
+                        <option key={s} value={s}>{s} мм²</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field full">
+                    <label htmlFor="rail-wire-style">Тип перемычки</label>
+                    <select
+                      id="rail-wire-style"
+                      className="select"
+                      value={selectedWire.style ?? 'wire'}
+                      onChange={(e) => updateWireById(selectedWire.id, { style: e.target.value as WireStyle })}
+                    >
+                      <option value="wire">Провод ПуГВ</option>
+                      <option value="comb">Гребёнка PIN/FORK</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {selectedModule ? (
               <div className="card">
                 <div className="card-header" style={{ marginBottom: 10 }}>
@@ -1703,6 +2432,119 @@ export function ShieldBuilder() {
                   </button>
                 </div>
 
+                {/* Per-module terminals, connected wires & Stage 2 30 mA leakage test */}
+                <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border-strong)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase' }}>
+                      Клеммы и провода модуля
+                    </span>
+                    {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo') && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${simLeakModuleId === selectedModule.id ? 'btn-danger' : ''}`}
+                        style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                        onClick={() => {
+                          if (!simActive) {
+                            if (!shield.wires || shield.wires.length === 0) {
+                              commitShield((prev) => ({ ...prev, wires: generateAutoWiring(prev) }));
+                            }
+                            setRailWiringOpen(true);
+                            setSimIncomerOn(true);
+                            setSimActive(true);
+                          }
+                          setSimLeakModuleId((prev) => (prev === selectedModule.id ? null : selectedModule.id));
+                        }}
+                      >
+                        <Zap size={12} />
+                        {simLeakModuleId === selectedModule.id ? 'Сбросить утечку' : 'Тест утечки 30 мА'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="inspector-term-grid">
+                    {getModuleTerminals(selectedModule).map((t) => {
+                      const tKey = `${selectedModule.id}::${t.id}`;
+                      const isPending =
+                        railPendingFrom?.nodeId === selectedModule.id && railPendingFrom.terminalId === t.id;
+                      const cnt = wiringAnalysis.terminalWireCounts.get(tKey) ?? 0;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`btn btn-sm inspector-term-btn ${isPending ? 'btn-primary' : ''}`}
+                          onClick={() => {
+                            setRailWiringOpen(true);
+                            handleRailTerminalTap(selectedModule.id, t.id);
+                          }}
+                        >
+                          <span className="mono">{t.label}</span>
+                          <span style={{ fontSize: '0.66rem', opacity: 0.75 }}>
+                            {t.side === 'top' ? '↑' : '↓'}{cnt > 0 ? ` · ${cnt}` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const modWires = wiresList.filter(
+                      (w) => w.from.nodeId === selectedModule.id || w.to.nodeId === selectedModule.id,
+                    );
+                    if (modWires.length === 0) {
+                      return (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--ink-muted)', marginTop: 6 }}>
+                          К модулю пока нет проводов. Нажмите клемму выше или «Авторазводка».
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="wiring-list" style={{ marginTop: 8, maxHeight: 170 }}>
+                        {modWires.map((w) => {
+                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || liveSim.faultWireIds.has(w.id);
+                          const isSel = w.id === selectedWireId;
+                          const otherEp = w.from.nodeId === selectedModule.id ? w.to : w.from;
+                          const ownEp = w.from.nodeId === selectedModule.id ? w.from : w.to;
+                          return (
+                            <div
+                              key={w.id}
+                              className={`wiring-list-row ${isSel ? 'is-selected' : ''} ${isErr ? 'is-error' : ''}`}
+                            >
+                              <button
+                                type="button"
+                                className="wiring-list-pick"
+                                onClick={() => {
+                                  setRailWiringOpen(true);
+                                  setSelectedWireId(w.id);
+                                }}
+                              >
+                                <span
+                                  className="wiring-color-dot"
+                                  style={{ background: isErr ? '#dc2626' : getConductorColor(w.conductor) }}
+                                />
+                                <span className="wiring-list-text">
+                                  <strong>{w.conductor}</strong> · {w.sectionMm2} мм²{w.style === 'comb' ? ' (греб.)' : ''}
+                                  <br />
+                                  <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+                                    {ownEp.terminalId} ↔ {getNodeDisplayLabel(shield, otherEp.nodeId).slice(0, 14)}:{otherEp.terminalId}
+                                  </span>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                aria-label="Удалить провод"
+                                onClick={() => deleteWireById(w.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
                 {selectedRec && (
                   <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border-strong)' }}>
                     <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 6 }}>
@@ -1801,7 +2643,7 @@ export function ShieldBuilder() {
         </div>
       )}
 
-      {/* VIEW 1B: INTERACTIVE WIRING EDITOR (STAGE 1 MVP) */}
+      {/* VIEW 1B: INTERACTIVE WIRING EDITOR (STAGE 1 & 2) */}
       {activeView === 'wiring' && (
         <div className="builder-non-print">
           <WiringEditor
@@ -1812,6 +2654,20 @@ export function ShieldBuilder() {
             onChangeWires={handleChangeWires}
             onAutoWire={handleAutoWire}
             onClearWires={handleClearWires}
+            liveSim={liveSim}
+            simActive={simActive}
+            onToggleSim={handleToggleSim}
+            simIncomerOn={simIncomerOn}
+            onToggleIncomer={() => setSimIncomerOn((v) => !v)}
+            simOvervoltageL1={simOvervoltageL1}
+            onToggleOvervoltageL1={() => setSimOvervoltageL1((v) => !v)}
+            simLeakModuleId={simLeakModuleId}
+            onSetLeakModule={setSimLeakModuleId}
+            onResetAllLevers={handleResetAllLevers}
+            onToggleModule={handleToggleModuleEnabled}
+            selectedWireId={selectedWireId}
+            onSelectWire={setSelectedWireId}
+            onOpenTrainer={() => (activeChallengeId ? handleExitTrainer() : handleOpenChallenge())}
           />
         </div>
       )}

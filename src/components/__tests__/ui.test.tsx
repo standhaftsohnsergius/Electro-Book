@@ -366,4 +366,83 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('supports direct DIN-rail wiring overlay, live current simulator, TEST button, and Trainer mode with zero nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // Trigger auto-wiring directly from DIN-rail toolbar
+    const autoBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
+      b.textContent?.includes('Авторазводка'),
+    ) as HTMLButtonElement;
+    expect(autoBtn).toBeDefined();
+    act(() => {
+      autoBtn.click();
+    });
+
+    // Terminal pins & SVG overlay layers should render
+    expect(el.querySelectorAll('.din-term-pin').length).toBeGreaterThan(10);
+    expect(el.querySelector('.din-wires-back')).not.toBeNull();
+    expect(el.querySelector('.din-wires-front')).not.toBeNull();
+    expect(el.querySelectorAll('.din-wire-stub-hit').length).toBeGreaterThan(5);
+
+    // Select a wire via module inspector and edit its section
+    const wirePick = el.querySelector('.inspector-panel .wiring-list-pick') as HTMLButtonElement | null;
+    if (wirePick) {
+      act(() => {
+        wirePick.click();
+      });
+      expect(el.querySelector('.wire-inspector-card')).not.toBeNull();
+      const secSel = el.querySelector('#rail-wire-section') as HTMLSelectElement;
+      expect(secSel).not.toBeNull();
+      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      act(() => {
+        nativeSetter.call(secSel, '10');
+        secSel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(secSel.value).toBe('10');
+    }
+
+    // Activate Live Current simulator and test RCD TEST button
+    const simBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
+      b.textContent?.includes('Живой ток'),
+    ) as HTMLButtonElement;
+    expect(simBtn).toBeDefined();
+    act(() => {
+      simBtn.click();
+    });
+    expect(el.querySelector('.sim-control-strip')).not.toBeNull();
+
+    const testBtn = el.querySelector('button.din-test-btn') as HTMLButtonElement | null;
+    expect(testBtn).not.toBeNull();
+    act(() => {
+      testBtn!.click();
+    });
+    expect(el.textContent).toContain('Кнопка TEST');
+
+    // Open Trainer mode and return to user shield
+    const trainerBtn = Array.from(el.querySelectorAll('.rail-tools-bar button')).find((b) =>
+      b.textContent?.includes('Тренажёр'),
+    ) as HTMLButtonElement;
+    expect(trainerBtn).toBeDefined();
+    act(() => {
+      trainerBtn.click();
+    });
+    expect(el.querySelector('.challenge-bar')).not.toBeNull();
+
+    const exitBtn = Array.from(el.querySelectorAll('.challenge-bar button')).find((b) =>
+      b.textContent?.includes('Вернуться к моему щиту'),
+    ) as HTMLButtonElement;
+    expect(exitBtn).toBeDefined();
+    act(() => {
+      exitBtn.click();
+    });
+    expect(el.querySelector('.challenge-bar')).toBeNull();
+
+    // Confirm zero nested interactive buttons across all states
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

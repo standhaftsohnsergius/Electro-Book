@@ -745,12 +745,19 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
   }
 
   // 7. Auxiliary devices: contactor coil, smart relays, DC PSU
-  const autoBreaker = shield.modules.find(
-    (m) =>
-      (m.kind === 'mcb' || m.kind === 'rcbo') &&
-      m.id !== upstreamBreakerId &&
-      (m.isAutomationSupply || m.ratedCurrent <= 6),
-  );
+  const autoBreaker =
+    shield.modules.find(
+      (m) =>
+        (m.kind === 'mcb' || m.kind === 'rcbo') &&
+        m.id !== upstreamBreakerId &&
+        m.isAutomationSupply,
+    ) ??
+    shield.modules.find(
+      (m) =>
+        (m.kind === 'mcb' || m.kind === 'rcbo') &&
+        m.id !== upstreamBreakerId &&
+        m.ratedCurrent <= 6,
+    );
   const autoNeutralSource = (brk?: DinModule): WireEndpoint => {
     if (!brk) return preContactorN;
     if (brk.kind === 'rcbo') return { nodeId: brk.id, terminalId: 'N_out' };
@@ -1482,3 +1489,737 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
     terminalWireCounts,
   };
 }
+
+// ==================== STAGE 2: LIVE CIRCUIT SIMULATOR ====================
+
+export interface LiveSimOptions {
+  incomerOn?: boolean;
+  phaseVoltages?: { L1: number; L2: number; L3: number };
+  leakTestModuleId?: string | null;
+}
+
+export type ModuleLiveStatus =
+  | 'powered'
+  | 'off_manual'
+  | 'unpowered_upstream'
+  | 'tripped_rcd'
+  | 'tripped_short'
+  | 'coil_off'
+  | 'overvoltage_trip'
+  | 'passive';
+
+export interface ModuleLiveState {
+  status: ModuleLiveStatus;
+  hasPhase: boolean;
+  hasNeutral: boolean;
+  livePhases: ('L1' | 'L2' | 'L3')[];
+  voltageDisplay: string;
+  reason?: string;
+}
+
+export interface LiveSimEvent {
+  id: string;
+  severity: 'danger' | 'warn' | 'info' | 'ok';
+  title: string;
+  detail: string;
+  moduleId?: string;
+  wireIds?: string[];
+}
+
+export interface LiveSimulationResult {
+  incomerOn: boolean;
+  phaseVoltages: { L1: number; L2: number; L3: number };
+  energizedWireIds: Set<string>;
+  neutralLiveWireIds: Set<string>;
+  faultWireIds: Set<string>;
+  energizedTerminals: Set<string>;
+  moduleStates: Map<string, ModuleLiveState>;
+  activeDemandKw: number;
+  poweredCount: number;
+  trippedCount: number;
+  events: LiveSimEvent[];
+}
+
+export function simulateLiveWiring(
+  shield: ShieldConfig,
+  options?: LiveSimOptions,
+): LiveSimulationResult {
+  const incomerOn = options?.incomerOn ?? true;
+  const phaseVoltages = options?.phaseVoltages ?? { L1: 231, L2: 230, L3: 232 };
+  const leakTestModuleId = options?.leakTestModuleId ?? null;
+  const wires = shield.wires ?? [];
+
+  const energizedWireIds = new Set<string>();
+  const neutralLiveWireIds = new Set<string>();
+  const faultWireIds = new Set<string>();
+  const energizedTerminals = new Set<string>();
+  const moduleStates = new Map<string, ModuleLiveState>();
+  const events: LiveSimEvent[] = [];
+
+  if (!incomerOn || wires.length === 0) {
+    for (const mod of shield.modules) {
+      const isOff = mod.enabled === false;
+      const isPassive = mod.kind === 'cross_module' || mod.kind === 'terminals';
+      moduleStates.set(mod.id, {
+        status: isPassive ? 'passive' : isOff ? 'off_manual' : 'unpowered_upstream',
+        hasPhase: false,
+        hasNeutral: false,
+        livePhases: [],
+        voltageDisplay: mod.kind === 'dc_psu' ? '0V' : '0V',
+        reason: !incomerOn ? 'Вводное питание отключено' : 'Провода не разведены',
+      });
+    }
+    events.push({
+      id: !incomerOn ? 'sim-incomer-off' : 'sim-no-wires',
+      severity: 'info',
+      title: !incomerOn ? 'Вводное питание щита отключено' : 'Нет проводов для симуляции',
+      detail: !incomerOn
+        ? 'Включите ввод сети, чтобы увидеть распространение фазы и нуля по аппаратам.'
+        : 'Выполните авторазводку или соедините клеммы вручную.',
+    });
+    return {
+      incomerOn,
+      phaseVoltages,
+      energizedWireIds,
+      neutralLiveWireIds,
+      faultWireIds,
+      energizedTerminals,
+      moduleStates,
+      activeDemandKw: 0,
+      poweredCount: 0,
+      trippedCount: 0,
+      events,
+    };
+  }
+
+  const adjWires = new Map<string, ShieldWire[]>();
+  for (const w of wires) {
+    const fk = endpointKey(w.from);
+    const tk = endpointKey(w.to);
+    if (!adjWires.has(fk)) adjWires.set(fk, []);
+    if (!adjWires.has(tk)) adjWires.set(tk, []);
+    adjWires.get(fk)!.push(w);
+    adjWires.get(tk)!.push(w);
+  }
+  const wiresTouching = (key: string): string[] => (adjWires.get(key) ?? []).map((w) => w.id);
+
+  const runPass = (openIds: Set<string>) => {
+    const states = new Map<string, PotentialState>();
+    const getState = (nodeId: string, termId: string): PotentialState => {
+      const key = `${nodeId}::${termId}`;
+      let st = states.get(key);
+      if (!st) {
+        st = emptyState();
+        states.set(key, st);
+      }
+      return st;
+    };
+    const overvoltageModules = new Map<string, number>();
+    const coilOffModules = new Set<string>();
+
+    // Seed live incomer potentials
+    if (phaseVoltages.L1 >= 50) getState(SYS_INCOMER, 'L1').phases.add('L1');
+    if (shield.phases === 3) {
+      if (phaseVoltages.L2 >= 50) getState(SYS_INCOMER, 'L2').phases.add('L2');
+      if (phaseVoltages.L3 >= 50) getState(SYS_INCOMER, 'L3').phases.add('L3');
+    }
+    if (shield.earthing === 'TN-C-S') {
+      getState(SYS_INCOMER, 'PEN').neutrals.add('PEN');
+    } else {
+      getState(SYS_INCOMER, 'N').neutrals.add('N_main');
+    }
+    getState(SYS_PE, 'PE').pe = true;
+
+    const MAX_ITERS = 28;
+    for (let iter = 0; iter < MAX_ITERS; iter++) {
+      let changed = false;
+
+      // 1. Propagate across wires (bidirectional with TN-C-S split rule)
+      for (const w of wires) {
+        const a = getState(w.from.nodeId, w.from.terminalId);
+        const b = getState(w.to.nodeId, w.to.terminalId);
+
+        const isValidTnSplitJump =
+          shield.earthing === 'TN-C-S' &&
+          ((w.from.nodeId === SYS_PE && w.to.nodeId === SYS_N_MAIN) ||
+            (w.from.nodeId === SYS_N_MAIN && w.to.nodeId === SYS_PE));
+
+        if (isValidTnSplitJump) {
+          const peSide = w.from.nodeId === SYS_PE ? a : b;
+          const nSide = w.from.nodeId === SYS_PE ? b : a;
+          if (peSide.neutrals.has('PEN') && !nSide.neutrals.has('N_main')) {
+            nSide.neutrals.add('N_main');
+            changed = true;
+          }
+          for (const p of peSide.phases) if (!nSide.phases.has(p)) { nSide.phases.add(p); changed = true; }
+          for (const p of nSide.phases) if (!peSide.phases.has(p)) { peSide.phases.add(p); changed = true; }
+          for (const n of nSide.neutrals) {
+            if (n.startsWith('N_rcd:') && !peSide.neutrals.has(n)) {
+              peSide.neutrals.add(n);
+              changed = true;
+            }
+          }
+          continue;
+        }
+
+        if (mergeState(b, a)) changed = true;
+        if (mergeState(a, b)) changed = true;
+      }
+
+      // 2. Propagate internally through closed modules
+      for (const mod of shield.modules) {
+        const isSwitchable = mod.kind !== 'cross_module' && mod.kind !== 'terminals' && mod.kind !== 'spd';
+        const isOpen = openIds.has(mod.id) || (isSwitchable && mod.enabled === false);
+
+        const linkBi = (t1: string, t2: string) => {
+          const s1 = getState(mod.id, t1);
+          const s2 = getState(mod.id, t2);
+          if (mergeState(s2, s1)) changed = true;
+          if (mergeState(s1, s2)) changed = true;
+        };
+        const linkDir = (tin: string, tout: string, addRcdZone?: string, onlyNeutral?: string) => {
+          const sIn = getState(mod.id, tin);
+          const sOut = getState(mod.id, tout);
+          if (mergeState(sOut, sIn, { addRcdZone, onlyNeutral })) changed = true;
+        };
+
+        if (isOpen) continue;
+
+        switch (mod.kind) {
+          case 'load_switch':
+          case 'ats':
+          case 'mcb': {
+            if (mod.poles === 1) {
+              linkDir('L_in', 'L_out');
+            } else if (mod.poles === 2) {
+              linkDir(mod.kind === 'mcb' ? 'L_in' : 'L1_in', mod.kind === 'mcb' ? 'L_out' : 'L1_out');
+              linkDir('N_in', 'N_out');
+            } else if (mod.poles === 3) {
+              linkDir('L1_in', 'L1_out');
+              linkDir('L2_in', 'L2_out');
+              linkDir('L3_in', 'L3_out');
+            } else {
+              linkDir('L1_in', 'L1_out');
+              linkDir('L2_in', 'L2_out');
+              linkDir('L3_in', 'L3_out');
+              linkDir('N_in', 'N_out');
+            }
+            break;
+          }
+          case 'contactor': {
+            const a1 = getState(mod.id, 'A1');
+            const a2 = getState(mod.id, 'A2');
+            const coilPowered = a1.phases.size > 0 && a2.neutrals.size > 0;
+            // Check RCD zone mismatch on coil (would trip RCD, don't hold contactor closed in pass 2)
+            let coilMismatch = false;
+            if (a1.rcdZones.size > 0 && a2.neutrals.size > 0) {
+              coilMismatch = !Array.from(a1.rcdZones).some((z) => a2.neutrals.has(`N_rcd:${z}`));
+            }
+            if (coilPowered && !coilMismatch) {
+              coilOffModules.delete(mod.id);
+              if (mod.poles <= 2) {
+                linkDir('L1_in', 'L1_out');
+                linkDir('N_in', 'N_out');
+              } else {
+                linkDir('L1_in', 'L1_out');
+                linkDir('L2_in', 'L2_out');
+                linkDir('L3_in', 'L3_out');
+              }
+            } else {
+              coilOffModules.add(mod.id);
+            }
+            break;
+          }
+          case 'cross_module': {
+            linkBi('L1_in', 'L1_out');
+            linkBi('L2_in', 'L2_out');
+            linkBi('L3_in', 'L3_out');
+            linkBi('N_in', 'N_out');
+            break;
+          }
+          case 'terminals': {
+            linkBi('L_in', 'L_out');
+            linkBi('N_in', 'N_out');
+            linkBi('PE_in', 'PE_out');
+            break;
+          }
+          case 'voltage_relay': {
+            const hasN = getState(mod.id, 'N').neutrals.size > 0;
+            const inTerms = mod.poles <= 2 ? ['L_in'] : ['L1_in', 'L2_in', 'L3_in'];
+            let trippedV: number | null = null;
+            for (const tin of inTerms) {
+              const st = getState(mod.id, tin);
+              for (const p of st.phases) {
+                const v = phaseVoltages[p];
+                if (v < 190 || v > 255) {
+                  trippedV = v;
+                  break;
+                }
+              }
+              if (trippedV !== null) break;
+            }
+            if (trippedV !== null) {
+              overvoltageModules.set(mod.id, trippedV);
+            } else if (hasN) {
+              overvoltageModules.delete(mod.id);
+              if (mod.poles <= 2) linkDir('L_in', 'L_out');
+              else {
+                linkDir('L1_in', 'L1_out');
+                linkDir('L2_in', 'L2_out');
+                linkDir('L3_in', 'L3_out');
+              }
+            }
+            break;
+          }
+          case 'priority_relay':
+          case 'smart_relay': {
+            const hasN = getState(mod.id, 'N').neutrals.size > 0;
+            if (hasN) {
+              if (mod.kind === 'priority_relay' && mod.poles > 2) {
+                linkDir('L1_in', 'L1_out');
+                linkDir('L2_in', 'L2_out');
+                linkDir('L3_in', 'L3_out');
+              } else {
+                linkDir('L_in', 'L_out');
+              }
+            }
+            break;
+          }
+          case 'meter': {
+            if (mod.poles >= 3 && mod.modules > 2) {
+              linkDir('L1_in', 'L1_out');
+              linkDir('L2_in', 'L2_out');
+              linkDir('L3_in', 'L3_out');
+              linkDir('N_in', 'N_out');
+            } else if (mod.poles < 3) {
+              linkDir('L_in', 'L_out');
+            }
+            break;
+          }
+          case 'rcd': {
+            const isGroupRcd = (mod.rcdLeakageMa ?? 30) < 100;
+            const zone = isGroupRcd ? mod.id : undefined;
+            if (mod.poles <= 2) {
+              linkDir('L_in', 'L_out', zone);
+              if (isGroupRcd) {
+                const nIn = getState(mod.id, 'N_in');
+                if (nIn.neutrals.size > 0) {
+                  if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+                }
+              } else {
+                linkDir('N_in', 'N_out');
+              }
+            } else {
+              linkDir('L1_in', 'L1_out', zone);
+              linkDir('L2_in', 'L2_out', zone);
+              linkDir('L3_in', 'L3_out', zone);
+              if (isGroupRcd) {
+                const nIn = getState(mod.id, 'N_in');
+                if (nIn.neutrals.size > 0) {
+                  if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+                }
+              } else {
+                linkDir('N_in', 'N_out');
+              }
+            }
+            break;
+          }
+          case 'rcbo': {
+            const zone = mod.id;
+            if (mod.poles <= 2) {
+              linkDir('L_in', 'L_out', zone);
+              const nIn = getState(mod.id, 'N_in');
+              if (nIn.neutrals.size > 0) {
+                if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+              }
+            } else {
+              linkDir('L1_in', 'L1_out', zone);
+              linkDir('L2_in', 'L2_out', zone);
+              linkDir('L3_in', 'L3_out', zone);
+              const nIn = getState(mod.id, 'N_in');
+              if (nIn.neutrals.size > 0) {
+                if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+              }
+            }
+            break;
+          }
+          case 'dc_psu': {
+            const hasL = getState(mod.id, 'L_in').phases.size > 0;
+            const hasN = getState(mod.id, 'N_in').neutrals.size > 0;
+            if (hasL && hasN) {
+              const dp = getState(mod.id, 'DC_plus');
+              const dm = getState(mod.id, 'DC_minus');
+              if (!dp.dcPos) { dp.dcPos = true; changed = true; }
+              if (!dm.dcNeg) { dm.dcNeg = true; changed = true; }
+            }
+            break;
+          }
+          case 'spd':
+            break;
+        }
+      }
+
+      if (!changed) break;
+    }
+
+    return { states, getState, overvoltageModules, coilOffModules };
+  };
+
+  // --- PASS 1: Fault & Trip Discovery ---
+  const pass1 = runPass(new Set());
+  const trippedShortIds = new Set<string>();
+  const trippedRcdIds = new Set<string>();
+  const trippedRcdReasons = new Map<string, string>();
+  const modMap = new Map(shield.modules.map((m) => [m.id, m]));
+
+  // 1a. Short-circuit detection
+  const shortKeys: string[] = [];
+  for (const [key, st] of pass1.states.entries()) {
+    const [nodeId, termId] = key.split('::');
+    const touched = wiresTouching(key);
+    if (touched.length === 0) continue;
+    const isShortPhase = st.phases.size >= 2;
+    const isShortLN = st.phases.size > 0 && st.neutrals.size > 0;
+    const isShortLPE = st.phases.size > 0 && st.pe;
+    if (isShortPhase || isShortLN || isShortLPE) {
+      shortKeys.push(key);
+      for (const wid of touched) faultWireIds.add(wid);
+      const label = getNodeDisplayLabel(shield, nodeId);
+      const kindStr = isShortPhase
+        ? `межфазное (${Array.from(st.phases).sort().join(' ↔ ')})`
+        : isShortLN
+          ? 'L ↔ N'
+          : 'L ↔ PE';
+      events.push({
+        id: `sim-short-${key}`,
+        severity: 'danger',
+        title: `Короткое замыкание ${kindStr} на «${label}»`,
+        detail: `Клемма ${termId} под КЗ — автоматы питания отключены.`,
+        moduleId: nodeId.startsWith('sys:') ? undefined : nodeId,
+        wireIds: touched,
+      });
+    }
+  }
+  if (shortKeys.length > 0) {
+    for (const mod of shield.modules) {
+      if ((mod.kind === 'mcb' || mod.kind === 'rcbo' || mod.kind === 'load_switch') && mod.enabled !== false) {
+        const terms = getModuleTerminals(mod);
+        const feedsShort = terms
+          .filter((t) => t.role === 'phase')
+          .some((t) => {
+            const st = pass1.getState(mod.id, t.id);
+            return st.phases.size >= 2 || (st.phases.size > 0 && (st.neutrals.size > 0 || st.pe));
+          });
+        if (feedsShort) {
+          trippedShortIds.add(mod.id);
+        }
+      }
+    }
+  }
+
+  // 1b. RCD / RCBO differential trip detection (neutral mix/bypass/N-PE)
+  const activeRcds = shield.modules.filter(
+    (m) => ((m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100) || m.kind === 'rcbo') && m.enabled !== false,
+  );
+  for (const rcd of activeRcds) {
+    const nTag = `N_rcd:${rcd.id}`;
+    const nOut = pass1.getState(rcd.id, 'N_out');
+    if (!nOut.neutrals.has(nTag)) continue;
+
+    // Check any terminal where this RCD's neutral collides with N_main, another RCD neutral, or PE
+    for (const [key, st] of pass1.states.entries()) {
+      if (!st.neutrals.has(nTag)) continue;
+      const [nodeId] = key.split('::');
+      const otherRcdNs = Array.from(st.neutrals).filter((n) => n.startsWith('N_rcd:') && n !== nTag);
+      const hasConflict = st.neutrals.has('N_main') || otherRcdNs.length > 0 || st.pe;
+      if (hasConflict) {
+        const touched = wiresTouching(key);
+        touched.forEach((wid) => faultWireIds.add(wid));
+        const reason = st.pe
+          ? `утечка N ↔ PE на «${getNodeDisplayLabel(shield, nodeId)}»`
+          : st.neutrals.has('N_main')
+            ? `обход нуля (N_rcd ↔ N_main) на «${getNodeDisplayLabel(shield, nodeId)}»`
+            : `объединение нулей разных УЗО на «${getNodeDisplayLabel(shield, nodeId)}»`;
+        if (!trippedRcdIds.has(rcd.id)) {
+          trippedRcdIds.add(rcd.id);
+          trippedRcdReasons.set(rcd.id, reason);
+          events.push({
+            id: `sim-rcd-trip-${rcd.id}`,
+            severity: 'danger',
+            title: `Сработало УЗО «${rcd.label}»`,
+            detail: `Причина: ${reason}.`,
+            moduleId: rcd.id,
+            wireIds: touched,
+          });
+        }
+      }
+    }
+  }
+
+  // 1c. Paired consumer RCD zone mismatch (2P/4P MCB, contactor coil, smart relay, DC PSU)
+  for (const mod of shield.modules) {
+    if (mod.enabled === false) continue;
+    const pairs: [string, string][] = [];
+    if (mod.kind === 'mcb' && (mod.poles === 2 || mod.poles === 4)) {
+      pairs.push([mod.poles === 4 ? 'L1_in' : 'L_in', 'N_in']);
+    }
+    if (mod.kind === 'contactor') pairs.push(['A1', 'A2']);
+    if (mod.kind === 'smart_relay') pairs.push(['L_in', 'N']);
+    if (mod.kind === 'dc_psu') pairs.push(['L_in', 'N_in']);
+
+    for (const [lt, nt] of pairs) {
+      const ls = pass1.getState(mod.id, lt);
+      const ns = pass1.getState(mod.id, nt);
+      if (ls.phases.size === 0 || ns.neutrals.size === 0) continue;
+
+      const mismatchWires = [...wiresTouching(`${mod.id}::${lt}`), ...wiresTouching(`${mod.id}::${nt}`)];
+
+      for (const zoneId of ls.rcdZones) {
+        if (!ns.neutrals.has(`N_rcd:${zoneId}`)) {
+          const zMod = modMap.get(zoneId);
+          mismatchWires.forEach((wid) => faultWireIds.add(wid));
+          if (!trippedRcdIds.has(zoneId)) {
+            trippedRcdIds.add(zoneId);
+            const reason = `у «${mod.label}» фаза от этого УЗО, а ноль взят мимо него`;
+            trippedRcdReasons.set(zoneId, reason);
+            events.push({
+              id: `sim-rcd-mismatch-${zoneId}-${mod.id}`,
+              severity: 'danger',
+              title: `Сработало УЗО «${zMod?.label ?? zoneId}»`,
+              detail: `Дисбаланс тока: ${reason}.`,
+              moduleId: zoneId,
+              wireIds: mismatchWires,
+            });
+          }
+        }
+      }
+
+      for (const nTag of ns.neutrals) {
+        if (!nTag.startsWith('N_rcd:')) continue;
+        const zoneId = nTag.slice('N_rcd:'.length);
+        if (!ls.rcdZones.has(zoneId)) {
+          const zMod = modMap.get(zoneId);
+          mismatchWires.forEach((wid) => faultWireIds.add(wid));
+          if (!trippedRcdIds.has(zoneId)) {
+            trippedRcdIds.add(zoneId);
+            const reason = `у «${mod.label}» ноль взят от этого УЗО, а фаза мимо него`;
+            trippedRcdReasons.set(zoneId, reason);
+            events.push({
+              id: `sim-rcd-nmismatch-${zoneId}-${mod.id}`,
+              severity: 'danger',
+              title: `Сработало УЗО «${zMod?.label ?? zoneId}»`,
+              detail: `Дисбаланс тока: ${reason}.`,
+              moduleId: zoneId,
+              wireIds: mismatchWires,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 1d. Simulated 30 mA earth-leakage test
+  if (leakTestModuleId) {
+    const targetMod = modMap.get(leakTestModuleId);
+    if (targetMod) {
+      const terms = getModuleTerminals(targetMod);
+      const zones = new Set<string>();
+      let isEnergized = false;
+      for (const t of terms) {
+        if (t.role !== 'phase') continue;
+        const st = pass1.getState(targetMod.id, t.id);
+        if (st.phases.size > 0) {
+          isEnergized = true;
+          st.rcdZones.forEach((z) => zones.add(z));
+        }
+      }
+      if ((targetMod.kind === 'rcd' || targetMod.kind === 'rcbo') && targetMod.enabled !== false && isEnergized) {
+        zones.add(targetMod.id);
+      }
+
+      if (!isEnergized) {
+        events.push({
+          id: `sim-leak-off-${targetMod.id}`,
+          severity: 'info',
+          title: `Тест утечки 30 мА на «${targetMod.label}»`,
+          detail: 'Линия сейчас обесточена — включите питание и повторите тест.',
+          moduleId: targetMod.id,
+        });
+      } else {
+        const candidateIds = Array.from(zones).filter((id) => {
+          const m = modMap.get(id);
+          return m && m.enabled !== false && !trippedRcdIds.has(id);
+        });
+        const bestRcdId =
+          candidateIds.find((id) => (modMap.get(id)?.rcdLeakageMa ?? 30) <= 30) ?? candidateIds[0];
+        if (bestRcdId) {
+          const rcdMod = modMap.get(bestRcdId)!;
+          trippedRcdIds.add(bestRcdId);
+          trippedRcdReasons.set(bestRcdId, `тестовая утечка 30 мА на «${targetMod.label}»`);
+          events.push({
+            id: `sim-leak-ok-${bestRcdId}`,
+            severity: 'ok',
+            title: `Тест утечки 30 мА: УЗО «${rcdMod.label}» сработало!`,
+            detail: `УЗО мгновенно отключило линию «${targetMod.label}» — дифзащита работает штатно.`,
+            moduleId: bestRcdId,
+          });
+        } else if (Array.from(zones).some((id) => trippedRcdIds.has(id))) {
+          // Already tripped by upstream fault
+        } else {
+          events.push({
+            id: `sim-leak-danger-${targetMod.id}`,
+            severity: 'danger',
+            title: `ОПАСНО: утечка 30 мА на «${targetMod.label}» без УЗО!`,
+            detail: 'Линия под напряжением, но не защищена УЗО/дифавтоматом — обычный автомат при токе 30 мА не сработает!',
+            moduleId: targetMod.id,
+          });
+        }
+      }
+    }
+  }
+
+  // --- PASS 2: Post-Trip Steady State ---
+  const openInPass2 = new Set([...trippedShortIds, ...trippedRcdIds]);
+  const finalPass = openInPass2.size > 0 ? runPass(openInPass2) : pass1;
+
+  // Record overvoltage events from pass1/finalPass
+  const reportedOver = new Set<string>();
+  for (const [modId, v] of finalPass.overvoltageModules.entries()) {
+    if (reportedOver.has(modId)) continue;
+    reportedOver.add(modId);
+    const mod = modMap.get(modId);
+    if (mod) {
+      events.push({
+        id: `sim-ov-${modId}`,
+        severity: 'warn',
+        title: `Сработало РН «${mod.label}»: напряжение ${v} В`,
+        detail: 'Вышло за безопасный диапазон 190–255 В — нагрузка по этой фазе отключена.',
+        moduleId: modId,
+      });
+    }
+  }
+
+  // Energized terminals & wires
+  for (const [key, st] of finalPass.states.entries()) {
+    if (st.phases.size > 0 || st.dcPos) {
+      energizedTerminals.add(key);
+    }
+  }
+  for (const w of wires) {
+    const a = finalPass.getState(w.from.nodeId, w.from.terminalId);
+    const b = finalPass.getState(w.to.nodeId, w.to.terminalId);
+    if (a.phases.size > 0 || b.phases.size > 0 || a.dcPos || b.dcPos) {
+      energizedWireIds.add(w.id);
+    } else if (a.neutrals.size > 0 || b.neutrals.size > 0 || a.dcNeg || b.dcNeg) {
+      neutralLiveWireIds.add(w.id);
+    }
+  }
+
+  // Per-module live status & active demand calculation
+  let activeDemandKw = 0;
+  let poweredCount = 0;
+
+  for (const mod of shield.modules) {
+    const terms = getModuleTerminals(mod);
+    const phaseInTerms = terms.filter((t) => t.role === 'phase' && t.side === 'top');
+    const phaseOutTerms = terms.filter((t) => t.role === 'phase' && t.side === 'bottom');
+    const nInTerms = terms.filter((t) => (t.role === 'neutral' || t.role === 'coil_n') && t.side === 'top');
+
+    const livePhaseSet = new Set<'L1' | 'L2' | 'L3'>();
+    for (const t of phaseInTerms) {
+      finalPass.getState(mod.id, t.id).phases.forEach((p) => livePhaseSet.add(p));
+    }
+    const isDcMcb = mod.kind === 'mcb' && (mod.supplyVoltage === 12 || mod.supplyVoltage === 24);
+    const hasDcIn = isDcMcb && finalPass.getState(mod.id, 'L_in').dcPos;
+    const hasPhase = livePhaseSet.size > 0 || hasDcIn;
+    const hasNeutral = nInTerms.some((t) => finalPass.getState(mod.id, t.id).neutrals.size > 0);
+    const livePhases = Array.from(livePhaseSet).sort();
+
+    let status: ModuleLiveStatus;
+    let voltageDisplay = '0V';
+    let reason: string | undefined;
+
+    if (mod.kind === 'cross_module' || mod.kind === 'terminals') {
+      status = hasPhase ? 'powered' : 'passive';
+      voltageDisplay = hasPhase ? (livePhases.length > 1 ? '400V' : `${phaseVoltages[livePhases[0] ?? 'L1']}V`) : '0V';
+    } else if (trippedShortIds.has(mod.id)) {
+      status = 'tripped_short';
+      voltageDisplay = 'TRIP!';
+      reason = 'Сработала защита от короткого замыкания';
+    } else if (trippedRcdIds.has(mod.id)) {
+      status = 'tripped_rcd';
+      voltageDisplay = 'TRIP!';
+      reason = trippedRcdReasons.get(mod.id) ?? 'Сработала дифференциальная защита УЗО';
+    } else if (mod.enabled === false) {
+      status = 'off_manual';
+      voltageDisplay = 'OFF';
+      reason = 'Тумблер выключен вручную';
+    } else if (finalPass.overvoltageModules.has(mod.id)) {
+      status = 'overvoltage_trip';
+      voltageDisplay = `${finalPass.overvoltageModules.get(mod.id)}V!`;
+      reason = 'Напряжение вне нормы 190–255 В';
+    } else if (mod.kind === 'contactor' && finalPass.coilOffModules.has(mod.id)) {
+      status = 'coil_off';
+      voltageDisplay = '0V';
+      reason = 'Катушка A1/A2 обесточена или разорвана зона УЗО';
+    } else if (mod.kind === 'dc_psu') {
+      const dcLive = finalPass.getState(mod.id, 'DC_plus').dcPos;
+      status = dcLive ? 'powered' : 'unpowered_upstream';
+      voltageDisplay = dcLive ? `${mod.dcOutputVolts ?? 24}V` : '0V';
+    } else if (mod.kind === 'spd') {
+      status = hasPhase ? 'powered' : 'unpowered_upstream';
+      voltageDisplay = hasPhase ? `${phaseVoltages[livePhases[0] ?? 'L1']}V` : '0V';
+    } else if (hasPhase) {
+      if (['voltage_relay', 'priority_relay', 'smart_relay'].includes(mod.kind) && !hasNeutral) {
+        status = 'unpowered_upstream';
+        voltageDisplay = 'NO N';
+        reason = 'Не подключён рабочий ноль N';
+      } else {
+        status = 'powered';
+        if (hasDcIn) voltageDisplay = `${mod.supplyVoltage}V`;
+        else if (livePhases.length >= 2) voltageDisplay = '400V';
+        else voltageDisplay = `${phaseVoltages[livePhases[0] ?? 'L1']}V`;
+      }
+    } else {
+      status = 'unpowered_upstream';
+      voltageDisplay = '0V';
+      reason = 'Нет питания сверху';
+    }
+
+    if (status === 'powered') {
+      poweredCount++;
+      if (mod.kind === 'mcb' || mod.kind === 'rcbo') {
+        const outLive = isDcMcb
+          ? finalPass.getState(mod.id, 'L_out').dcPos
+          : phaseOutTerms.some((t) => finalPass.getState(mod.id, t.id).phases.size > 0);
+        if (outLive && mod.powerKw) {
+          activeDemandKw += mod.powerKw * (mod.demandFactor ?? 1);
+        }
+      }
+    }
+
+    moduleStates.set(mod.id, {
+      status,
+      hasPhase,
+      hasNeutral,
+      livePhases,
+      voltageDisplay,
+      reason,
+    });
+  }
+
+  return {
+    incomerOn,
+    phaseVoltages,
+    energizedWireIds,
+    neutralLiveWireIds,
+    faultWireIds,
+    energizedTerminals,
+    moduleStates,
+    activeDemandKw: Number(activeDemandKw.toFixed(1)),
+    poweredCount,
+    trippedCount: trippedShortIds.size + trippedRcdIds.size + finalPass.overvoltageModules.size,
+    events,
+  };
+}
+
