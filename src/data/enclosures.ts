@@ -307,8 +307,10 @@ function guessBaseUnitPriceRub(item: BomItem): number {
   const spec = item.spec.toLowerCase();
   if (cat.includes('рубильник (вн)')) return 950;
   if (cat.includes('перекидной') || cat.includes('авр')) return 2400;
-  if (cat.includes('автоматический')) {
-    if (spec.includes('3p') || spec.includes('4p')) return 1200;
+  if (cat.includes('автомат') && !cat.includes('дифавтомат')) {
+    if (spec.includes('4p')) return 1550;
+    if (spec.includes('3p')) return 1200;
+    if (spec.includes('2p')) return 800;
     return 420;
   }
   if (cat.includes('узо')) {

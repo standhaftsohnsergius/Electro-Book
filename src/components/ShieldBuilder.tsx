@@ -1007,6 +1007,11 @@ export function ShieldBuilder() {
                                   {mod.kind === 'dc_psu' && `${mod.dcOutputVolts ?? 24}V DC`}
                                   {mod.kind === 'ats' && `I-0-II`}
                                 </div>
+                                {mod.kind === 'mcb' && mod.poles >= 2 && (
+                                  <div className="din-subtag">
+                                    {mod.poles === 2 ? '2P · L+N' : mod.poles === 4 ? '4P · 3L+N' : '3P · 3L'}
+                                  </div>
+                                )}
                                 {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
                                   <div className="din-subtag">
                                     {mod.rcdLeakageMa ?? 30}мА · {mod.rcdType ?? 'A'}
@@ -1045,7 +1050,7 @@ export function ShieldBuilder() {
                                   )}
                                   <button
                                     type="button"
-                                    className={`din-lever ${mod.kind === 'load_switch' || mod.kind === 'ats' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${isOff ? 'off' : ''}`}
+                                    className={`din-lever ${mod.kind === 'load_switch' || mod.kind === 'ats' ? 'red' : mod.kind === 'rcd' ? 'blue' : ''} ${['mcb', 'load_switch', 'ats', 'contactor'].includes(mod.kind) ? (mod.poles === 2 ? 'wide-2p' : mod.poles >= 3 ? 'wide-3p' : '') : ''} ${isOff ? 'off' : ''}`}
                                     aria-label={`Переключить ${mod.label}`}
                                     aria-pressed={!isOff}
                                     onClick={(e) => {
@@ -1275,7 +1280,20 @@ export function ShieldBuilder() {
                     <select
                       className="select mono"
                       value={selectedModule.phase}
-                      onChange={(e) => updateModule(selectedModule.id, { phase: e.target.value as PhaseKind })}
+                      onChange={(e) => {
+                        const phase = e.target.value as PhaseKind;
+                        if (selectedModule.kind === 'mcb') {
+                          if (phase === '3P' && selectedModule.poles < 3) {
+                            updateModule(selectedModule.id, { phase: '3P', poles: 3, modules: 3, supplyVoltage: 400 });
+                            return;
+                          }
+                          if (phase !== '3P' && selectedModule.poles >= 3) {
+                            updateModule(selectedModule.id, { phase, poles: 1, modules: 1, supplyVoltage: 230 });
+                            return;
+                          }
+                        }
+                        updateModule(selectedModule.id, { phase });
+                      }}
                     >
                       <option value="L1">L1 · коричн.</option>
                       {shield.phases === 3 && (
@@ -1288,24 +1306,63 @@ export function ShieldBuilder() {
                     </select>
                   </div>
 
-                  <div className="field">
-                    <label>Ширина (мод.)</label>
-                    <select
-                      className="select mono"
-                      value={selectedModule.modules}
-                      onChange={(e) => {
-                        const modules = Number(e.target.value);
-                        const poles = Math.min(4, Math.max(1, modules)) as 1 | 2 | 3 | 4;
-                        updateModule(selectedModule.id, { modules, poles });
-                      }}
-                    >
-                      {[1, 2, 3, 4, 5, 6].map((m) => (
-                        <option key={m} value={m}>
-                          {m} M ({m * 18} мм)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {selectedModule.kind === 'mcb' ? (
+                    <div className="field">
+                      <label htmlFor="mcb-poles">Полюсов (ширина)</label>
+                      <select
+                        id="mcb-poles"
+                        className="select mono"
+                        value={selectedModule.poles}
+                        onChange={(e) => {
+                          const p = Number(e.target.value) as 1 | 2 | 3 | 4;
+                          const isDc = selectedModule.supplyVoltage === 12 || selectedModule.supplyVoltage === 24;
+                          if (p >= 3) {
+                            updateModule(selectedModule.id, {
+                              poles: p,
+                              modules: p,
+                              phase: '3P',
+                              supplyVoltage: isDc ? selectedModule.supplyVoltage : 400,
+                            });
+                          } else {
+                            updateModule(selectedModule.id, {
+                              poles: p,
+                              modules: p,
+                              phase: selectedModule.phase === '3P' ? 'L1' : selectedModule.phase,
+                              supplyVoltage: selectedModule.supplyVoltage === 400 ? 230 : selectedModule.supplyVoltage,
+                            });
+                          }
+                        }}
+                      >
+                        <option value={1}>1P (1M · фаза L)</option>
+                        <option value={2}>2P (2M · фаза L + ноль N)</option>
+                        {(shield.phases === 3 || selectedModule.poles >= 3) && (
+                          <>
+                            <option value={3}>3P (3M · 3 фазы L1+L2+L3)</option>
+                            <option value={4}>4P (4M · 3 фазы + ноль N)</option>
+                          </>
+                        )}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="field">
+                      <label>Ширина (мод.)</label>
+                      <select
+                        className="select mono"
+                        value={selectedModule.modules}
+                        onChange={(e) => {
+                          const modules = Number(e.target.value);
+                          const poles = Math.min(4, Math.max(1, modules)) as 1 | 2 | 3 | 4;
+                          updateModule(selectedModule.id, { modules, poles });
+                        }}
+                      >
+                        {[1, 2, 3, 4, 5, 6].map((m) => (
+                          <option key={m} value={m}>
+                            {m} M ({m * 18} мм)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div className="field">
                     <label>Номинальный ток (А)</label>
@@ -1611,7 +1668,7 @@ export function ShieldBuilder() {
               <div className="palette-grid">
                 {PALETTE_TEMPLATES.map((tpl, idx) => (
                   <button
-                    key={tpl.kind}
+                    key={tpl.id}
                     type="button"
                     className="palette-item"
                     onClick={() => addModuleFromTemplate(idx)}

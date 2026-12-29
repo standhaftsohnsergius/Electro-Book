@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { estimateBomUnitPrice } from '../../data/enclosures';
 import { SHIELD_PRESETS } from '../../data/shieldPresets';
 import {
   calculateCableAndBreaker,
@@ -365,5 +366,104 @@ describe('shieldEngine PUE auditor', () => {
     expect(tnRes.findings.some((f) => f.id === 'no-auto-breaker')).toBe(false);
     expect(tnRes.findings.find((f) => f.id === 'spd-reminder')?.detail).toContain('2+0');
     expect(tnRes.findings.find((f) => f.id === 'spd-reminder')?.detail).not.toContain('3+0');
+  });
+
+  it('supports 2P MCB under 2P RCD with distinct BOM price (1P < 2P < 3P) and catches pole/phase mismatches', () => {
+    const valid2p: ShieldConfig = {
+      id: 'valid-2p-test',
+      name: 'Valid 2P MCB test',
+      description: '',
+      phases: 3,
+      earthing: 'TN-C-S',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 18,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН', phase: '3P', poles: 4, modules: 4, ratedCurrent: 63 },
+        { id: 'vr1', kind: 'voltage_relay', railIndex: 0, label: 'РН L1', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 63 },
+        { id: 'vr2', kind: 'voltage_relay', railIndex: 0, label: 'РН L2', phase: 'L2', poles: 2, modules: 2, ratedCurrent: 63 },
+        { id: 'vr3', kind: 'voltage_relay', railIndex: 0, label: 'РН L3', phase: 'L3', poles: 2, modules: 2, ratedCurrent: 63 },
+        {
+          id: 'rcd1',
+          kind: 'rcd',
+          railIndex: 0,
+          label: 'УЗО L1',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 40,
+          rcdType: 'A',
+          rcdLeakageMa: 30,
+          rcdMechanism: 'electromechanical',
+        },
+        {
+          id: 'mcb1p',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'Розетки',
+          phase: 'L1',
+          poles: 1,
+          modules: 1,
+          ratedCurrent: 16,
+          curve: 'B',
+          cableSection: 2.5,
+          parentRcdId: 'rcd1',
+        },
+        {
+          id: 'mcb2p',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'Улица 2P',
+          phase: 'L1',
+          poles: 2,
+          modules: 2,
+          ratedCurrent: 16,
+          curve: 'B',
+          cableSection: 2.5,
+          parentRcdId: 'rcd1',
+        },
+        {
+          id: 'mcb3p',
+          kind: 'mcb',
+          railIndex: 0,
+          label: 'Котел 3P',
+          phase: '3P',
+          poles: 3,
+          modules: 3,
+          ratedCurrent: 16,
+          curve: 'C',
+          cableSection: 2.5,
+        },
+      ],
+    };
+
+    const res = analyzeShield(valid2p);
+    expect(res.findings.some((f) => f.id.startsWith('mcb-phase-mismatch-'))).toBe(false);
+
+    const bom = generateBom(valid2p, res);
+    const item1p = bom.find((b) => b.spec === 'B16 1P')!;
+    const item2p = bom.find((b) => b.spec === 'B16 2P')!;
+    const item3p = bom.find((b) => b.spec === 'C16 3P')!;
+    expect(item1p).toBeDefined();
+    expect(item2p).toBeDefined();
+    expect(item3p).toBeDefined();
+
+    const p1 = estimateBomUnitPrice(item1p, 'budget');
+    const p2 = estimateBomUnitPrice(item2p, 'budget');
+    const p3 = estimateBomUnitPrice(item3p, 'budget');
+    expect(p1).toBeLessThan(p2);
+    expect(p2).toBeLessThan(p3);
+
+    const mismatch: ShieldConfig = {
+      ...valid2p,
+      modules: [
+        { id: 'bad2p', kind: 'mcb', railIndex: 0, label: 'Bad 2P', phase: '3P', poles: 2, modules: 2, ratedCurrent: 16, curve: 'B' },
+        { id: 'bad3p', kind: 'mcb', railIndex: 0, label: 'Bad 3P', phase: 'L1', poles: 3, modules: 3, ratedCurrent: 16, curve: 'C' },
+      ],
+    };
+    const badRes = analyzeShield(mismatch);
+    expect(badRes.findings.find((f) => f.id === 'mcb-phase-mismatch-bad2p')?.severity).toBe('error');
+    expect(badRes.findings.find((f) => f.id === 'mcb-phase-mismatch-bad3p')?.severity).toBe('error');
   });
 });

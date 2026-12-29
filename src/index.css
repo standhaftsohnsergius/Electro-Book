@@ -1104,6 +1104,14 @@ a:hover {
   background: #1d63b8;
 }
 
+.din-lever.wide-2p {
+  width: 42px;
+}
+
+.din-lever.wide-3p {
+  width: 54px;
+}
+
 .din-lever-knob {
   width: 100%;
   height: 11px;

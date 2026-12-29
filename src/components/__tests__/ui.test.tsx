@@ -247,4 +247,52 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('adds a 2P MCB from the palette, displays 2P · L+N badge, exposes pole selector, and keeps zero nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    const add2pBtn = Array.from(el.querySelectorAll('.palette-item')).find((b) =>
+      b.textContent?.includes('Автомат 2P (АВ)'),
+    ) as HTMLButtonElement;
+    expect(add2pBtn).toBeDefined();
+
+    act(() => {
+      add2pBtn.click();
+    });
+
+    // Newly added 2P MCB should be selected and show 2P · L+N on the DIN rail
+    const selected = el.querySelector('.din-module.selected');
+    expect(selected).not.toBeNull();
+    expect(selected?.textContent).toContain('2P · L+N');
+    expect(selected?.querySelector('.din-lever.wide-2p')).not.toBeNull();
+
+    // Inspector exposes explicit pole selector
+    const polesSelect = el.querySelector('#mcb-poles') as HTMLSelectElement;
+    expect(polesSelect).not.toBeNull();
+    expect(polesSelect.value).toBe('2');
+
+    // Switch to 1P and confirm subtag disappears & lever narrows
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(polesSelect, '1');
+      polesSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(el.querySelector('.din-module.selected')?.textContent).not.toContain('2P · L+N');
+    expect(el.querySelector('.din-module.selected .din-lever.wide-2p')).toBeNull();
+
+    // Switch to 3P and confirm phase syncs to 3P and 3P subtag renders
+    act(() => {
+      nativeSetter.call(polesSelect, '3');
+      polesSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(el.querySelector('.din-module.selected')?.textContent).toContain('3P · 3L');
+    expect(el.querySelector('.din-module.selected .din-lever.wide-3p')).not.toBeNull();
+
+    // Confirm zero nested buttons
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

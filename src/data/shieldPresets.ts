@@ -887,6 +887,7 @@ export const SHIELD_PRESETS: ShieldConfig[] = [
 ];
 
 export interface PaletteTemplate {
+  id: string;
   kind: ModuleKind;
   title: string;
   meta: string;
@@ -895,6 +896,7 @@ export interface PaletteTemplate {
 
 export const PALETTE_TEMPLATES: PaletteTemplate[] = [
   {
+    id: 'load_switch',
     kind: 'load_switch',
     title: 'Рубильник (ВН)',
     meta: '2P / 4P · 63 А',
@@ -911,6 +913,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'voltage_relay',
     kind: 'voltage_relay',
     title: 'Реле напряжения',
     meta: '2M · 63 А',
@@ -927,6 +930,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'rcd',
     kind: 'rcd',
     title: 'УЗО (ВДТ)',
     meta: '2M · 40А / 30мА A',
@@ -946,6 +950,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'mcb-1p',
     kind: 'mcb',
     title: 'Автомат 1P (АВ)',
     meta: '1M · B16 · 2,5 мм²',
@@ -966,6 +971,29 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'mcb-2p',
+    kind: 'mcb',
+    title: 'Автомат 2P (АВ)',
+    meta: '2M · B16 · L+N',
+    create: (id, railIndex) => ({
+      id,
+      kind: 'mcb',
+      railIndex,
+      label: 'Линия 2P (L+N)',
+      phase: 'L1',
+      poles: 2,
+      modules: 2,
+      ratedCurrent: 16,
+      curve: 'B',
+      cableSection: 2.5,
+      powerKw: 2.0,
+      demandFactor: 0.6,
+      enabled: true,
+      note: 'Разрывает фазу L и ноль N — удобно для влажных/уличных линий под общим УЗО (быстрый поиск утечки N–PE) или для 1Ф ввода',
+    }),
+  },
+  {
+    id: 'rcbo',
     kind: 'rcbo',
     title: 'Дифавтомат (АВДТ)',
     meta: '2M · B16 / 30мА A',
@@ -989,6 +1017,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'cross_module',
     kind: 'cross_module',
     title: 'Кросс-модуль',
     meta: '4M · 4×7 100 А',
@@ -1005,6 +1034,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'contactor',
     kind: 'contactor',
     title: 'Контактор (КМ)',
     meta: '2–3M · 40 А тихий',
@@ -1021,6 +1051,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'smart_relay',
     kind: 'smart_relay',
     title: 'Умное реле (HA)',
     meta: '2M · LAN/Zigbee',
@@ -1037,6 +1068,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'meter',
     kind: 'meter',
     title: 'Счётчик / ЭМ',
     meta: '1–5M · ВАР / CT',
@@ -1053,6 +1085,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'spd',
     kind: 'spd',
     title: 'УЗИП / ОПН',
     meta: '2–4M · Класс I+II',
@@ -1069,6 +1102,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'terminals',
     kind: 'terminals',
     title: 'Клеммы DIN',
     meta: '2M · Блок клемм',
@@ -1085,6 +1119,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'priority_relay',
     kind: 'priority_relay',
     title: 'Реле приоритета (ОМ)',
     meta: '2–3M · ОМ / РПН',
@@ -1102,6 +1137,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'dc_psu',
     kind: 'dc_psu',
     title: 'БП 12/24 В DC',
     meta: '3M · 24 В 100 Вт',
@@ -1121,6 +1157,7 @@ export const PALETTE_TEMPLATES: PaletteTemplate[] = [
     }),
   },
   {
+    id: 'ats',
     kind: 'ats',
     title: 'Перекидной I-0-II / АВР',
     meta: '4M · 63 А резерв',

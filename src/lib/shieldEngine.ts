@@ -439,6 +439,16 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 6. Unprotected outgoing MCBs & Wet zone check
   const mcbs = shield.modules.filter((m) => m.kind === 'mcb');
   for (const mcb of mcbs) {
+    if ((mcb.poles <= 2 && mcb.phase === '3P') || (mcb.poles >= 3 && mcb.phase !== '3P')) {
+      findings.push({
+        id: `mcb-phase-mismatch-${mcb.id}`,
+        severity: 'error',
+        title: `Несовпадение полюсов и фазы у автомата «${mcb.label}» (${mcb.poles}P / ${mcb.phase})`,
+        detail: 'Для 1P/2P автомата укажите конкретную фазу L1, L2 или L3 (2P разрывает фазу + ноль N); для 3P/4P — выберите 3P.',
+        moduleId: mcb.id,
+        ruleRef: 'Фазность',
+      });
+    }
     // Skip main incomer breaker in 3P or 1P metering shield
     if (isMetering && (mcb.poles >= 3 || (shield.phases === 1 && mcb.poles === 2 && mcb.ratedCurrent >= shield.incomerRating))) continue;
     // Skip low-voltage 12/24V DC lines (fed from DC PSU, no AC RCD needed on secondary side)

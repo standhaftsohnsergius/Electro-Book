@@ -336,7 +336,9 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
 
                       {/* Rating */}
                       <text x={x} y={groupBusY + 72} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="800" fill="#0f172a">
-                        {isRcbo ? `ДИФ ${line.curve ?? 'B'}${line.ratedCurrent}` : `${line.curve ?? 'B'}${line.ratedCurrent}`}
+                        {isRcbo
+                          ? `ДИФ ${line.curve ?? 'B'}${line.ratedCurrent}${line.poles >= 3 ? ` ${line.poles}P` : ''}`
+                          : `${line.curve ?? 'B'}${line.ratedCurrent}${line.poles >= 2 ? ` ${line.poles}P` : ''}`}
                       </text>
                       {isRcbo && (
                         <text x={x} y={groupBusY + 83} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="7.8" fill="#1d4ed8">
