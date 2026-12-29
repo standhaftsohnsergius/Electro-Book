@@ -2213,6 +2213,257 @@ a:hover {
   border: 1px solid #355275;
 }
 
+/* ==================== INTERACTIVE WIRING EDITOR (STAGE 1 MVP) ==================== */
+
+.wiring-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 16px;
+  align-items: start;
+}
+
+.wiring-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wiring-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  position: sticky;
+  top: 84px;
+}
+
+.wiring-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.wiring-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.wiring-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.wiring-defaults-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.wiring-defaults-bar .select {
+  width: auto;
+  min-width: 112px;
+  padding: 5px 8px;
+  font-size: 0.8rem;
+}
+
+.wiring-pending-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.wiring-canvas-card {
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.wiring-canvas-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  padding: 6px;
+}
+
+.wiring-svg {
+  display: block;
+  min-width: 820px;
+  height: auto;
+}
+
+.wiring-rail-metal {
+  fill: #e2e8f0;
+  stroke: #94a3b8;
+  stroke-width: 1;
+}
+
+.wiring-node-box {
+  fill: #ffffff;
+  stroke: #94a3b8;
+  stroke-width: 1.5;
+  transition: stroke 120ms ease;
+}
+
+.wiring-node-box.is-bus {
+  fill: #f1f5f9;
+  stroke: #64748b;
+}
+
+.wiring-node-box.is-selected {
+  stroke: #c66b2b;
+  stroke-width: 2.5;
+}
+
+.wiring-node-box.is-error {
+  stroke: #dc2626;
+  fill: #fef2f2;
+  stroke-width: 2.2;
+}
+
+.wiring-node-title {
+  fill: #0f172a;
+}
+
+.wiring-node-sub {
+  fill: #475569;
+}
+
+.wiring-term-label {
+  fill: #334155;
+  pointer-events: none;
+}
+
+.wiring-terminal:focus {
+  outline: none;
+}
+
+.wiring-terminal:hover circle:nth-of-type(2) {
+  stroke-width: 2.8;
+}
+
+.wiring-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.wiring-sidebar .audit-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.wiring-list-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  background: var(--bg-canvas);
+}
+
+.wiring-list-row.is-selected {
+  border-color: var(--copper);
+  background: var(--copper-soft);
+}
+
+.wiring-list-row.is-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.wiring-list-pick {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+}
+
+.wiring-list-text {
+  font-size: 0.76rem;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wiring-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.audit-item.is-highlighted {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
+}
+
+[data-theme='dark'] .wiring-canvas-wrap {
+  background: #f1f5f9;
+}
+
+@media (max-width: 1040px) {
+  .wiring-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .wiring-sidebar {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .wiring-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .wiring-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .wiring-filters > * {
+    flex-shrink: 0;
+  }
+
+  .wiring-defaults-bar .select {
+    font-size: 16px;
+    flex: 1 1 120px;
+  }
+}
+
 /* ==================== PRINT MODE (SLD, SCHEDULE, BOM, 18mm STICKERS) ==================== */
 
 @media print {

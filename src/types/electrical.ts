@@ -58,6 +58,23 @@ export interface DinModule {
   note?: string;
 }
 
+export type WireConductor = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'PEN' | 'DC+' | 'DC-';
+export type WireStyle = 'wire' | 'comb';
+
+export interface WireEndpoint {
+  nodeId: string; // DinModule.id or system bus id: 'sys:incomer' | 'sys:pe' | 'sys:n-main' | `sys:n-rcd:${rcdId}`
+  terminalId: string;
+}
+
+export interface ShieldWire {
+  id: string;
+  from: WireEndpoint;
+  to: WireEndpoint;
+  conductor: WireConductor;
+  sectionMm2: number;
+  style?: WireStyle;
+}
+
 export interface ShieldConfig {
   id: string;
   schemaVersion?: number;
@@ -71,6 +88,7 @@ export interface ShieldConfig {
   railCount: number;
   modulesPerRail: 12 | 18 | 24;
   modules: DinModule[];
+  wires?: ShieldWire[];
 }
 
 export type AuditSeverity = 'error' | 'warning' | 'pass';

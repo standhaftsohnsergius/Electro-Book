@@ -1,0 +1,1484 @@
+import type {
+  AuditSeverity,
+  DinModule,
+  ShieldConfig,
+  ShieldWire,
+  WireConductor,
+  WireEndpoint,
+  WireStyle,
+} from '../types/electrical';
+import { getRecommendedInternalWireMm2, MAX_BREAKER_FOR_CABLE_CU } from './shieldEngine';
+
+export type TerminalRole = 'phase' | 'neutral' | 'pe' | 'coil_l' | 'coil_n' | 'dc_pos' | 'dc_neg';
+
+export interface TerminalDef {
+  id: string;
+  label: string;
+  side: 'top' | 'bottom';
+  role: TerminalRole;
+  maxWires: number;
+}
+
+export interface SystemBusDef {
+  id: string;
+  label: string;
+  kind: 'incomer' | 'pe' | 'n_main' | 'n_rcd';
+  rcdId?: string;
+  terminals: TerminalDef[];
+}
+
+export interface WiringFinding {
+  id: string;
+  severity: AuditSeverity;
+  title: string;
+  detail: string;
+  ruleRef?: string;
+  wireIds?: string[];
+  nodeIds?: string[];
+}
+
+export interface WiringAnalysis {
+  wireCount: number;
+  errorCount: number;
+  warningCount: number;
+  passCount: number;
+  findings: WiringFinding[];
+  errorWireIds: Set<string>;
+  errorNodeIds: Set<string>;
+  terminalWireCounts: Map<string, number>;
+}
+
+export const SYS_INCOMER = 'sys:incomer';
+export const SYS_PE = 'sys:pe';
+export const SYS_N_MAIN = 'sys:n-main';
+
+export function rcdNBusId(rcdId: string): string {
+  return `sys:n-rcd:${rcdId}`;
+}
+
+export function endpointKey(ep: WireEndpoint): string {
+  return `${ep.nodeId}::${ep.terminalId}`;
+}
+
+export function getConductorColor(conductor: WireConductor): string {
+  switch (conductor) {
+    case 'L1':
+      return '#8d4b18';
+    case 'L2':
+      return '#1f262e';
+    case 'L3':
+      return '#64748b';
+    case 'N':
+      return '#1d65c1';
+    case 'PE':
+      return '#16a34a';
+    case 'PEN':
+      return '#0f766e';
+    case 'DC+':
+      return '#dc2626';
+    case 'DC-':
+      return '#334155';
+  }
+}
+
+export function getSystemBuses(shield: ShieldConfig): SystemBusDef[] {
+  const incomerTerminals: TerminalDef[] =
+    shield.phases === 3
+      ? [
+          { id: 'L1', label: 'L1', side: 'bottom', role: 'phase', maxWires: 4 },
+          { id: 'L2', label: 'L2', side: 'bottom', role: 'phase', maxWires: 4 },
+          { id: 'L3', label: 'L3', side: 'bottom', role: 'phase', maxWires: 4 },
+          shield.earthing === 'TN-C-S'
+            ? { id: 'PEN', label: 'PEN', side: 'bottom', role: 'pe', maxWires: 4 }
+            : { id: 'N', label: 'N', side: 'bottom', role: 'neutral', maxWires: 4 },
+        ]
+      : [
+          { id: 'L1', label: 'L1', side: 'bottom', role: 'phase', maxWires: 4 },
+          shield.earthing === 'TN-C-S'
+            ? { id: 'PEN', label: 'PEN', side: 'bottom', role: 'pe', maxWires: 4 }
+            : { id: 'N', label: 'N', side: 'bottom', role: 'neutral', maxWires: 4 },
+        ];
+
+  const buses: SystemBusDef[] = [
+    {
+      id: SYS_INCOMER,
+      label: `Ввод (${shield.phases === 3 ? '3Ф' : '1Ф'} ${shield.earthing})`,
+      kind: 'incomer',
+      terminals: incomerTerminals,
+    },
+    {
+      id: SYS_PE,
+      label: 'Шина PE (ГЗШ)',
+      kind: 'pe',
+      terminals: [{ id: 'PE', label: 'PE', side: 'bottom', role: 'pe', maxWires: 16 }],
+    },
+    {
+      id: SYS_N_MAIN,
+      label: 'Главная шина N',
+      kind: 'n_main',
+      terminals: [{ id: 'N', label: 'N', side: 'bottom', role: 'neutral', maxWires: 16 }],
+    },
+  ];
+
+  const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
+  for (const rcd of groupRcds) {
+    buses.push({
+      id: rcdNBusId(rcd.id),
+      label: `N · ${rcd.label.slice(0, 16)}`,
+      kind: 'n_rcd',
+      rcdId: rcd.id,
+      terminals: [{ id: 'N', label: 'N', side: 'bottom', role: 'neutral', maxWires: 16 }],
+    });
+  }
+
+  return buses;
+}
+
+export function getModuleTerminals(mod: DinModule): TerminalDef[] {
+  const mk = (
+    id: string,
+    label: string,
+    side: 'top' | 'bottom',
+    role: TerminalRole,
+    maxWires = 2,
+  ): TerminalDef => ({ id, label, side, role, maxWires });
+
+  switch (mod.kind) {
+    case 'load_switch':
+    case 'ats': {
+      if (mod.poles === 2) {
+        return [
+          mk('L1_in', 'L', 'top', 'phase'),
+          mk('N_in', 'N', 'top', 'neutral'),
+          mk('L1_out', 'L', 'bottom', 'phase'),
+          mk('N_out', 'N', 'bottom', 'neutral'),
+        ];
+      }
+      if (mod.poles === 3) {
+        return [
+          mk('L1_in', 'L1', 'top', 'phase'),
+          mk('L2_in', 'L2', 'top', 'phase'),
+          mk('L3_in', 'L3', 'top', 'phase'),
+          mk('L1_out', 'L1', 'bottom', 'phase'),
+          mk('L2_out', 'L2', 'bottom', 'phase'),
+          mk('L3_out', 'L3', 'bottom', 'phase'),
+        ];
+      }
+      return [
+        mk('L1_in', 'L1', 'top', 'phase'),
+        mk('L2_in', 'L2', 'top', 'phase'),
+        mk('L3_in', 'L3', 'top', 'phase'),
+        mk('N_in', 'N', 'top', 'neutral'),
+        mk('L1_out', 'L1', 'bottom', 'phase'),
+        mk('L2_out', 'L2', 'bottom', 'phase'),
+        mk('L3_out', 'L3', 'bottom', 'phase'),
+        mk('N_out', 'N', 'bottom', 'neutral'),
+      ];
+    }
+    case 'mcb': {
+      if (mod.poles === 1) {
+        return [mk('L_in', 'L', 'top', 'phase'), mk('L_out', 'L', 'bottom', 'phase')];
+      }
+      if (mod.poles === 2) {
+        return [
+          mk('L_in', 'L', 'top', 'phase'),
+          mk('N_in', 'N', 'top', 'neutral'),
+          mk('L_out', 'L', 'bottom', 'phase'),
+          mk('N_out', 'N', 'bottom', 'neutral'),
+        ];
+      }
+      if (mod.poles === 3) {
+        return [
+          mk('L1_in', 'L1', 'top', 'phase'),
+          mk('L2_in', 'L2', 'top', 'phase'),
+          mk('L3_in', 'L3', 'top', 'phase'),
+          mk('L1_out', 'L1', 'bottom', 'phase'),
+          mk('L2_out', 'L2', 'bottom', 'phase'),
+          mk('L3_out', 'L3', 'bottom', 'phase'),
+        ];
+      }
+      return [
+        mk('L1_in', 'L1', 'top', 'phase'),
+        mk('L2_in', 'L2', 'top', 'phase'),
+        mk('L3_in', 'L3', 'top', 'phase'),
+        mk('N_in', 'N', 'top', 'neutral'),
+        mk('L1_out', 'L1', 'bottom', 'phase'),
+        mk('L2_out', 'L2', 'bottom', 'phase'),
+        mk('L3_out', 'L3', 'bottom', 'phase'),
+        mk('N_out', 'N', 'bottom', 'neutral'),
+      ];
+    }
+    case 'rcd':
+    case 'rcbo': {
+      if (mod.poles <= 2) {
+        return [
+          mk('L_in', 'L', 'top', 'phase'),
+          mk('N_in', 'N', 'top', 'neutral'),
+          mk('L_out', 'L', 'bottom', 'phase'),
+          mk('N_out', 'N', 'bottom', 'neutral'),
+        ];
+      }
+      return [
+        mk('L1_in', 'L1', 'top', 'phase'),
+        mk('L2_in', 'L2', 'top', 'phase'),
+        mk('L3_in', 'L3', 'top', 'phase'),
+        mk('N_in', 'N', 'top', 'neutral'),
+        mk('L1_out', 'L1', 'bottom', 'phase'),
+        mk('L2_out', 'L2', 'bottom', 'phase'),
+        mk('L3_out', 'L3', 'bottom', 'phase'),
+        mk('N_out', 'N', 'bottom', 'neutral'),
+      ];
+    }
+    case 'voltage_relay':
+    case 'priority_relay': {
+      if (mod.poles <= 2) {
+        return [
+          mk('L_in', 'L', 'top', 'phase'),
+          mk('N', 'N', 'top', 'neutral'),
+          mk('L_out', 'L', 'bottom', 'phase'),
+        ];
+      }
+      return [
+        mk('L1_in', 'L1', 'top', 'phase'),
+        mk('L2_in', 'L2', 'top', 'phase'),
+        mk('L3_in', 'L3', 'top', 'phase'),
+        mk('N', 'N', 'top', 'neutral'),
+        mk('L1_out', 'L1', 'bottom', 'phase'),
+        mk('L2_out', 'L2', 'bottom', 'phase'),
+        mk('L3_out', 'L3', 'bottom', 'phase'),
+      ];
+    }
+    case 'cross_module':
+      return [
+        mk('L1_in', 'L1', 'top', 'phase', 4),
+        mk('L2_in', 'L2', 'top', 'phase', 4),
+        mk('L3_in', 'L3', 'top', 'phase', 4),
+        mk('N_in', 'N', 'top', 'neutral', 4),
+        mk('L1_out', 'L1', 'bottom', 'phase', 7),
+        mk('L2_out', 'L2', 'bottom', 'phase', 7),
+        mk('L3_out', 'L3', 'bottom', 'phase', 7),
+        mk('N_out', 'N', 'bottom', 'neutral', 7),
+      ];
+    case 'contactor': {
+      if (mod.poles <= 2) {
+        return [
+          mk('L1_in', 'L', 'top', 'phase'),
+          mk('N_in', 'N', 'top', 'neutral'),
+          mk('A1', 'A1', 'top', 'coil_l'),
+          mk('L1_out', 'L', 'bottom', 'phase'),
+          mk('N_out', 'N', 'bottom', 'neutral'),
+          mk('A2', 'A2', 'bottom', 'coil_n'),
+        ];
+      }
+      return [
+        mk('L1_in', 'L1', 'top', 'phase'),
+        mk('L2_in', 'L2', 'top', 'phase'),
+        mk('L3_in', 'L3', 'top', 'phase'),
+        mk('A1', 'A1', 'top', 'coil_l'),
+        mk('L1_out', 'L1', 'bottom', 'phase'),
+        mk('L2_out', 'L2', 'bottom', 'phase'),
+        mk('L3_out', 'L3', 'bottom', 'phase'),
+        mk('A2', 'A2', 'bottom', 'coil_n'),
+      ];
+    }
+    case 'meter': {
+      if (mod.poles >= 3 && mod.modules <= 2) {
+        return [
+          mk('L1_in', 'L1', 'top', 'phase'),
+          mk('L2_in', 'L2', 'top', 'phase'),
+          mk('L3_in', 'L3', 'top', 'phase'),
+          mk('N', 'N', 'top', 'neutral'),
+        ];
+      }
+      if (mod.poles >= 3 && mod.modules > 2) {
+        return [
+          mk('L1_in', 'L1', 'top', 'phase'),
+          mk('L2_in', 'L2', 'top', 'phase'),
+          mk('L3_in', 'L3', 'top', 'phase'),
+          mk('N_in', 'N', 'top', 'neutral'),
+          mk('L1_out', 'L1', 'bottom', 'phase'),
+          mk('L2_out', 'L2', 'bottom', 'phase'),
+          mk('L3_out', 'L3', 'bottom', 'phase'),
+          mk('N_out', 'N', 'bottom', 'neutral'),
+        ];
+      }
+      return [
+        mk('L_in', 'L', 'top', 'phase'),
+        mk('N', 'N', 'top', 'neutral'),
+        mk('L_out', 'L', 'bottom', 'phase'),
+      ];
+    }
+    case 'spd': {
+      if (mod.poles >= 3) {
+        return [
+          mk('L1', 'L1', 'top', 'phase'),
+          mk('L2', 'L2', 'top', 'phase'),
+          mk('L3', 'L3', 'top', 'phase'),
+          mk('N', 'N', 'top', 'neutral'),
+          mk('PE', 'PE', 'bottom', 'pe'),
+        ];
+      }
+      return [
+        mk('L', 'L', 'top', 'phase'),
+        mk('N', 'N', 'top', 'neutral'),
+        mk('PE', 'PE', 'bottom', 'pe'),
+      ];
+    }
+    case 'smart_relay':
+      return [
+        mk('L_in', 'L', 'top', 'phase'),
+        mk('N', 'N', 'top', 'neutral'),
+        mk('L_out', 'L', 'bottom', 'phase'),
+      ];
+    case 'dc_psu':
+      return [
+        mk('L_in', 'L', 'top', 'phase'),
+        mk('N_in', 'N', 'top', 'neutral'),
+        mk('DC_plus', '+', 'bottom', 'dc_pos'),
+        mk('DC_minus', '−', 'bottom', 'dc_neg'),
+      ];
+    case 'terminals':
+      return [
+        mk('L_in', 'L', 'top', 'phase', 4),
+        mk('N_in', 'N', 'top', 'neutral', 4),
+        mk('PE_in', 'PE', 'top', 'pe', 4),
+        mk('L_out', 'L', 'bottom', 'phase', 4),
+        mk('N_out', 'N', 'bottom', 'neutral', 4),
+        mk('PE_out', 'PE', 'bottom', 'pe', 4),
+      ];
+  }
+}
+
+export function getNodeTerminals(shield: ShieldConfig, nodeId: string): TerminalDef[] {
+  const bus = getSystemBuses(shield).find((b) => b.id === nodeId);
+  if (bus) return bus.terminals;
+  const mod = shield.modules.find((m) => m.id === nodeId);
+  if (mod) return getModuleTerminals(mod);
+  return [];
+}
+
+export function getNodeDisplayLabel(shield: ShieldConfig, nodeId: string): string {
+  const bus = getSystemBuses(shield).find((b) => b.id === nodeId);
+  if (bus) return bus.label;
+  const mod = shield.modules.find((m) => m.id === nodeId);
+  if (mod) return mod.label;
+  return nodeId;
+}
+
+export function guessWireConductor(shield: ShieldConfig, from: WireEndpoint, to: WireEndpoint): WireConductor {
+  const fTerm = getNodeTerminals(shield, from.nodeId).find((t) => t.id === from.terminalId);
+  const tTerm = getNodeTerminals(shield, to.nodeId).find((t) => t.id === to.terminalId);
+  const check = (ep: WireEndpoint, td?: TerminalDef): WireConductor | null => {
+    if (ep.terminalId === 'PEN') return 'PEN';
+    if (td?.role === 'pe' || ep.terminalId.startsWith('PE')) return 'PE';
+    if (td?.role === 'dc_pos' || ep.terminalId === 'DC_plus') return 'DC+';
+    if (td?.role === 'dc_neg' || ep.terminalId === 'DC_minus') return 'DC-';
+    if (td?.role === 'neutral' || td?.role === 'coil_n' || ep.terminalId.startsWith('N')) return 'N';
+    if (ep.terminalId.startsWith('L2')) return 'L2';
+    if (ep.terminalId.startsWith('L3')) return 'L3';
+    if (ep.terminalId.startsWith('L1')) return 'L1';
+    const mod = shield.modules.find((m) => m.id === ep.nodeId);
+    if (mod && (mod.phase === 'L1' || mod.phase === 'L2' || mod.phase === 'L3')) return mod.phase;
+    return null;
+  };
+  return check(from, fTerm) ?? check(to, tTerm) ?? 'L1';
+}
+
+export function guessWireSection(shield: ShieldConfig, from: WireEndpoint, to: WireEndpoint, conductor: WireConductor): number {
+  if (conductor === 'DC+' || conductor === 'DC-') return 1.5;
+  const fromMod = shield.modules.find((m) => m.id === from.nodeId);
+  const toMod = shield.modules.find((m) => m.id === to.nodeId);
+  const isControl =
+    from.terminalId === 'A1' ||
+    from.terminalId === 'A2' ||
+    to.terminalId === 'A1' ||
+    to.terminalId === 'A2' ||
+    toMod?.kind === 'smart_relay' ||
+    toMod?.kind === 'dc_psu' ||
+    fromMod?.kind === 'smart_relay' ||
+    fromMod?.kind === 'dc_psu' ||
+    (toMod?.kind === 'voltage_relay' && to.terminalId === 'N') ||
+    (toMod?.kind === 'priority_relay' && to.terminalId === 'N') ||
+    (toMod?.kind === 'meter' && toMod.modules <= 2);
+  if (isControl) return 1.5;
+  return getRecommendedInternalWireMm2(shield.incomerRating);
+}
+
+// ==================== AUTO-WIRING GENERATOR ====================
+
+type PhaseKey = 'L1' | 'L2' | 'L3';
+
+export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
+  const wires: ShieldWire[] = [];
+  let seq = 1;
+  const mainWire = getRecommendedInternalWireMm2(shield.incomerRating);
+  const isMetering =
+    (shield.purpose ?? (shield.id === 'preset-pole-3f-15kw' ? 'metering' : 'distribution')) === 'metering';
+
+  const add = (
+    from: WireEndpoint,
+    to: WireEndpoint,
+    conductor: WireConductor,
+    sectionMm2: number,
+    style: WireStyle = 'wire',
+  ) => {
+    if (from.nodeId === to.nodeId && from.terminalId === to.terminalId) return;
+    wires.push({
+      id: `w-${seq++}`,
+      from: { ...from },
+      to: { ...to },
+      conductor,
+      sectionMm2,
+      style,
+    });
+  };
+
+  const peBus: WireEndpoint = { nodeId: SYS_PE, terminalId: 'PE' };
+  const nMainBus: WireEndpoint = { nodeId: SYS_N_MAIN, terminalId: 'N' };
+
+  const activePhases: PhaseKey[] = shield.phases === 3 ? ['L1', 'L2', 'L3'] : ['L1'];
+  const srcPhase: Record<PhaseKey, WireEndpoint> = {
+    L1: { nodeId: SYS_INCOMER, terminalId: 'L1' },
+    L2: { nodeId: SYS_INCOMER, terminalId: 'L2' },
+    L3: { nodeId: SYS_INCOMER, terminalId: 'L3' },
+  };
+  let srcN: WireEndpoint = nMainBus;
+
+  const hasNeutralBreak = (mod: DinModule): boolean => {
+    const terms = getModuleTerminals(mod);
+    return terms.some((t) => t.id === 'N_in') && terms.some((t) => t.id === 'N_out');
+  };
+
+  const wireThrough = (mod: DinModule, mode: 'power' | 'neutral_too' | 'phase_only' = 'neutral_too') => {
+    const terms = getModuleTerminals(mod);
+    const hasTerm = (id: string) => terms.some((t) => t.id === id);
+
+    if (hasTerm('L1_in') && hasTerm('L1_out')) {
+      for (const p of activePhases) {
+        if (hasTerm(`${p}_in`) && hasTerm(`${p}_out`)) {
+          add(srcPhase[p], { nodeId: mod.id, terminalId: `${p}_in` }, p, mainWire);
+          srcPhase[p] = { nodeId: mod.id, terminalId: `${p}_out` };
+        }
+      }
+    } else if (hasTerm('L_in') && hasTerm('L_out')) {
+      const p: PhaseKey = shield.phases === 3 && (mod.phase === 'L2' || mod.phase === 'L3') ? mod.phase : 'L1';
+      add(srcPhase[p], { nodeId: mod.id, terminalId: 'L_in' }, p, mainWire);
+      srcPhase[p] = { nodeId: mod.id, terminalId: 'L_out' };
+    }
+
+    if (mode === 'neutral_too' && hasNeutralBreak(mod)) {
+      add(srcN, { nodeId: mod.id, terminalId: 'N_in' }, 'N', mainWire);
+      srcN = { nodeId: mod.id, terminalId: 'N_out' };
+    } else if (mode === 'power' && hasTerm('N')) {
+      add(srcN, { nodeId: mod.id, terminalId: 'N' }, 'N', 1.5);
+    }
+  };
+
+  // 1. Earthing & Neutral Entry
+  if (shield.earthing === 'TN-C-S') {
+    add({ nodeId: SYS_INCOMER, terminalId: 'PEN' }, peBus, 'PEN', mainWire);
+    add(peBus, nMainBus, 'N', mainWire);
+    srcN = nMainBus;
+  } else {
+    srcN = { nodeId: SYS_INCOMER, terminalId: 'N' };
+  }
+
+  // 2. Upstream Chain
+  const mainSwitch = shield.modules.find((m) => m.kind === 'load_switch');
+  const incomerMcb =
+    !mainSwitch && isMetering
+      ? shield.modules.find(
+          (m) => m.kind === 'mcb' && (m.poles >= 3 || (shield.phases === 1 && m.poles === 2 && m.ratedCurrent >= shield.incomerRating)),
+        )
+      : undefined;
+  const upstreamBreakerId = incomerMcb?.id;
+
+  if (mainSwitch) {
+    wireThrough(mainSwitch);
+  } else if (incomerMcb) {
+    wireThrough(incomerMcb);
+  }
+
+  // Inline 3P commercial meter
+  const inlineMeters = shield.modules.filter((m) => m.kind === 'meter' && m.poles >= 3 && m.modules > 2);
+  for (const meter of inlineMeters) {
+    wireThrough(meter);
+  }
+
+  // Selective upstream RCDs (>= 100 mA)
+  const selectiveRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) >= 100);
+  for (const sRcd of selectiveRcds) {
+    wireThrough(sRcd);
+  }
+
+  // TT: land switched/protected N onto main neutral bus so voltage relays / group RCDs can share it cleanly
+  if (shield.earthing === 'TT' && srcN.nodeId !== SYS_N_MAIN) {
+    add(srcN, nMainBus, 'N', mainWire);
+    srcN = nMainBus;
+  }
+
+  // ATS / I-0-II
+  const atsList = shield.modules.filter((m) => m.kind === 'ats');
+  for (const ats of atsList) {
+    wireThrough(ats);
+  }
+
+  // SPD (parallel tap + PE)
+  const spds = shield.modules.filter((m) => m.kind === 'spd');
+  for (const spd of spds) {
+    const terms = getModuleTerminals(spd);
+    if (terms.some((t) => t.id === 'L1')) {
+      for (const p of activePhases) {
+        add(srcPhase[p], { nodeId: spd.id, terminalId: p }, p, mainWire);
+      }
+    } else {
+      const p: PhaseKey = shield.phases === 3 && (spd.phase === 'L2' || spd.phase === 'L3') ? spd.phase : 'L1';
+      add(srcPhase[p], { nodeId: spd.id, terminalId: 'L' }, p, mainWire);
+    }
+    add(srcN, { nodeId: spd.id, terminalId: 'N' }, 'N', mainWire);
+    add({ nodeId: spd.id, terminalId: 'PE' }, peBus, 'PE', Math.max(6, mainWire));
+  }
+
+  // Auxiliary neutral bus for voltage relays, priority relays, and CT meters (avoids overcrowding incomer switch N_out)
+  const crossMod = shield.modules.find((m) => m.kind === 'cross_module');
+  let auxN: WireEndpoint = srcN;
+  if (crossMod) {
+    add(srcN, { nodeId: crossMod.id, terminalId: 'N_in' }, 'N', mainWire);
+    auxN = { nodeId: crossMod.id, terminalId: 'N_out' };
+  } else if (srcN.nodeId !== SYS_N_MAIN && shield.earthing === 'TN-C-S' && !mainSwitch) {
+    auxN = nMainBus;
+  }
+
+  // Voltage relays
+  const voltageRelays = shield.modules.filter((m) => m.kind === 'voltage_relay');
+  for (const vr of voltageRelays) {
+    wireThrough(vr, 'phase_only');
+    add(auxN, { nodeId: vr.id, terminalId: 'N' }, 'N', 1.5);
+  }
+
+  // Priority relays
+  const priorityRelays = shield.modules.filter((m) => m.kind === 'priority_relay');
+  for (const pr of priorityRelays) {
+    wireThrough(pr, 'phase_only');
+    add(auxN, { nodeId: pr.id, terminalId: 'N' }, 'N', 1.5);
+  }
+
+  // CT-clamp / 1P parallel meters
+  const ctMeters = shield.modules.filter((m) => m.kind === 'meter' && !(m.poles >= 3 && m.modules > 2));
+  for (const meter of ctMeters) {
+    const terms = getModuleTerminals(meter);
+    if (terms.some((t) => t.id === 'L1_in')) {
+      for (const p of activePhases) {
+        add(srcPhase[p], { nodeId: meter.id, terminalId: `${p}_in` }, p, 1.5);
+      }
+    } else {
+      const p: PhaseKey = shield.phases === 3 && (meter.phase === 'L2' || meter.phase === 'L3') ? meter.phase : 'L1';
+      add(srcPhase[p], { nodeId: meter.id, terminalId: 'L_in' }, p, 1.5);
+    }
+    add(auxN, { nodeId: meter.id, terminalId: 'N' }, 'N', 1.5);
+  }
+
+  // Cross-module phase feed (neutral already wired to auxN above)
+  if (crossMod) {
+    for (const p of activePhases) {
+      add(srcPhase[p], { nodeId: crossMod.id, terminalId: `${p}_in` }, p, mainWire);
+      srcPhase[p] = { nodeId: crossMod.id, terminalId: `${p}_out` };
+    }
+    srcN = auxN;
+  }
+
+  // 3. Master Contactor split
+  const preContactorPhase: Record<PhaseKey, WireEndpoint> = { ...srcPhase };
+  const preContactorN: WireEndpoint = { ...srcN };
+  const masterContactor = shield.modules.find((m) => m.kind === 'contactor');
+  const postContactorPhase: Record<PhaseKey, WireEndpoint> = { ...srcPhase };
+
+  if (masterContactor) {
+    const terms = getModuleTerminals(masterContactor);
+    if (terms.some((t) => t.id === 'L1_in') && terms.some((t) => t.id === 'L2_in')) {
+      for (const p of activePhases) {
+        add(preContactorPhase[p], { nodeId: masterContactor.id, terminalId: `${p}_in` }, p, mainWire);
+        postContactorPhase[p] = { nodeId: masterContactor.id, terminalId: `${p}_out` };
+      }
+    } else {
+      const p: PhaseKey =
+        shield.phases === 3 && (masterContactor.phase === 'L2' || masterContactor.phase === 'L3')
+          ? masterContactor.phase
+          : 'L1';
+      add(preContactorPhase[p], { nodeId: masterContactor.id, terminalId: 'L1_in' }, p, mainWire);
+      postContactorPhase[p] = { nodeId: masterContactor.id, terminalId: 'L1_out' };
+      if (terms.some((t) => t.id === 'N_in')) {
+        add(preContactorN, { nodeId: masterContactor.id, terminalId: 'N_in' }, 'N', mainWire);
+      }
+    }
+  }
+
+  // Helper to comb-chain phase inputs from a single source (keeps clamp wire count clean)
+  const combUsed = new Map<string, WireEndpoint>();
+  const feedPhase = (
+    target: WireEndpoint,
+    phase: PhaseKey,
+    isPre: boolean,
+    section: number,
+    allowComb = false,
+  ) => {
+    const src = isPre ? preContactorPhase[phase] : postContactorPhase[phase];
+    const srcKey = `${isPre ? 'pre' : 'post'}:${phase}`;
+    if (allowComb && !crossMod) {
+      const last = combUsed.get(srcKey);
+      if (last) {
+        add(last, target, phase, section, 'comb');
+        combUsed.set(srcKey, target);
+        return;
+      }
+      add(src, target, phase, section);
+      combUsed.set(srcKey, target);
+      return;
+    }
+    add(src, target, phase, section);
+  };
+
+  // 4. Group RCDs (< 100 mA) and their children
+  const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
+  const groupRcdIds = new Set(groupRcds.map((r) => r.id));
+
+  for (const rcd of groupRcds) {
+    const isPre = Boolean(rcd.isNonDisconnectable);
+    const nBus: WireEndpoint = { nodeId: rcdNBusId(rcd.id), terminalId: 'N' };
+    if (rcd.poles >= 3) {
+      for (const p of activePhases) {
+        feedPhase({ nodeId: rcd.id, terminalId: `${p}_in` }, p, isPre, mainWire, false);
+      }
+    } else {
+      const p: PhaseKey = shield.phases === 3 && (rcd.phase === 'L2' || rcd.phase === 'L3') ? rcd.phase : 'L1';
+      feedPhase({ nodeId: rcd.id, terminalId: 'L_in' }, p, isPre, mainWire, !isPre);
+    }
+    add(preContactorN, { nodeId: rcd.id, terminalId: 'N_in' }, 'N', mainWire);
+    add({ nodeId: rcd.id, terminalId: 'N_out' }, nBus, 'N', mainWire);
+
+    const children = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id);
+    if (rcd.poles <= 2) {
+      const p: PhaseKey = shield.phases === 3 && (rcd.phase === 'L2' || rcd.phase === 'L3') ? rcd.phase : 'L1';
+      let prevTerm: WireEndpoint = { nodeId: rcd.id, terminalId: 'L_out' };
+      children.forEach((child, idx) => {
+        const childPhaseTerm: WireEndpoint = {
+          nodeId: child.id,
+          terminalId: child.poles >= 3 ? 'L1_in' : 'L_in',
+        };
+        add(prevTerm, childPhaseTerm, p, mainWire, idx > 0 ? 'comb' : 'wire');
+        prevTerm = childPhaseTerm;
+        if (child.poles === 2) {
+          add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+        }
+      });
+    } else {
+      // 4P RCD: chain per phase L1 / L2 / L3
+      const prevByPhase: Record<PhaseKey, { ep: WireEndpoint; started: boolean }> = {
+        L1: { ep: { nodeId: rcd.id, terminalId: 'L1_out' }, started: false },
+        L2: { ep: { nodeId: rcd.id, terminalId: 'L2_out' }, started: false },
+        L3: { ep: { nodeId: rcd.id, terminalId: 'L3_out' }, started: false },
+      };
+      for (const child of children) {
+        if (child.poles >= 3) {
+          for (const p of activePhases) {
+            const target: WireEndpoint = { nodeId: child.id, terminalId: `${p}_in` };
+            add(prevByPhase[p].ep, target, p, mainWire, prevByPhase[p].started ? 'comb' : 'wire');
+            prevByPhase[p] = { ep: target, started: true };
+          }
+          if (child.poles === 4) {
+            add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+          }
+        } else {
+          const p: PhaseKey = shield.phases === 3 && (child.phase === 'L2' || child.phase === 'L3') ? child.phase : 'L1';
+          const target: WireEndpoint = { nodeId: child.id, terminalId: 'L_in' };
+          add(prevByPhase[p].ep, target, p, mainWire, prevByPhase[p].started ? 'comb' : 'wire');
+          prevByPhase[p] = { ep: target, started: true };
+          if (child.poles === 2) {
+            add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+          }
+        }
+      }
+    }
+  }
+
+  // 5. Direct RCBOs
+  const rcbos = shield.modules.filter((m) => m.kind === 'rcbo');
+  for (const rcbo of rcbos) {
+    const isPre = Boolean(rcbo.isNonDisconnectable);
+    if (rcbo.poles >= 3) {
+      for (const p of activePhases) {
+        feedPhase({ nodeId: rcbo.id, terminalId: `${p}_in` }, p, isPre, mainWire, false);
+      }
+    } else {
+      const p: PhaseKey = shield.phases === 3 && (rcbo.phase === 'L2' || rcbo.phase === 'L3') ? rcbo.phase : 'L1';
+      feedPhase({ nodeId: rcbo.id, terminalId: 'L_in' }, p, isPre, mainWire, !isPre);
+    }
+    add(preContactorN, { nodeId: rcbo.id, terminalId: 'N_in' }, 'N', mainWire);
+  }
+
+  // 6. Direct MCBs (not under RCD and not metering incomer)
+  const dcPsu = shield.modules.find((m) => m.kind === 'dc_psu');
+  const directMcbs = shield.modules.filter(
+    (m) => m.kind === 'mcb' && m.id !== upstreamBreakerId && (!m.parentRcdId || !groupRcdIds.has(m.parentRcdId)),
+  );
+  for (const mcb of directMcbs) {
+    if ((mcb.supplyVoltage === 12 || mcb.supplyVoltage === 24) && dcPsu) {
+      add({ nodeId: dcPsu.id, terminalId: 'DC_plus' }, { nodeId: mcb.id, terminalId: 'L_in' }, 'DC+', 1.5);
+      continue;
+    }
+    const isPre = Boolean(mcb.isNonDisconnectable);
+    const sec = mcb.ratedCurrent <= 10 ? 1.5 : mainWire;
+    if (mcb.poles >= 3) {
+      for (const p of activePhases) {
+        feedPhase({ nodeId: mcb.id, terminalId: `${p}_in` }, p, isPre, sec, false);
+      }
+      if (mcb.poles === 4) {
+        add(preContactorN, { nodeId: mcb.id, terminalId: 'N_in' }, 'N', sec);
+      }
+    } else {
+      const p: PhaseKey = shield.phases === 3 && (mcb.phase === 'L2' || mcb.phase === 'L3') ? mcb.phase : 'L1';
+      feedPhase({ nodeId: mcb.id, terminalId: 'L_in' }, p, isPre, sec, false);
+      if (mcb.poles === 2) {
+        add(preContactorN, { nodeId: mcb.id, terminalId: 'N_in' }, 'N', sec);
+      }
+    }
+  }
+
+  // 7. Auxiliary devices: contactor coil, smart relays, DC PSU
+  const autoBreaker = shield.modules.find(
+    (m) =>
+      (m.kind === 'mcb' || m.kind === 'rcbo') &&
+      m.id !== upstreamBreakerId &&
+      (m.isAutomationSupply || m.ratedCurrent <= 6),
+  );
+  const autoNeutralSource = (brk?: DinModule): WireEndpoint => {
+    if (!brk) return preContactorN;
+    if (brk.kind === 'rcbo') return { nodeId: brk.id, terminalId: 'N_out' };
+    if (brk.parentRcdId && groupRcdIds.has(brk.parentRcdId)) {
+      return { nodeId: rcdNBusId(brk.parentRcdId), terminalId: 'N' };
+    }
+    return preContactorN;
+  };
+  const autoPhaseSource = (brk?: DinModule): WireEndpoint | null => {
+    if (!brk) return null;
+    if (brk.poles >= 3) return { nodeId: brk.id, terminalId: 'L1_out' };
+    return { nodeId: brk.id, terminalId: 'L_out' };
+  };
+  const autoPhaseColor = (brk?: DinModule): WireConductor => {
+    if (!brk) return 'L1';
+    return brk.phase === 'L2' || brk.phase === 'L3' ? brk.phase : 'L1';
+  };
+
+  if (masterContactor) {
+    const a1Src = autoPhaseSource(autoBreaker) ?? preContactorPhase.L1;
+    const a2Src = autoNeutralSource(autoBreaker);
+    add(a1Src, { nodeId: masterContactor.id, terminalId: 'A1' }, autoPhaseColor(autoBreaker), 1.5);
+    add(a2Src, { nodeId: masterContactor.id, terminalId: 'A2' }, 'N', 1.5);
+  }
+
+  const smartRelays = shield.modules.filter((m) => m.kind === 'smart_relay');
+  for (const sr of smartRelays) {
+    const p: PhaseKey = shield.phases === 3 && (sr.phase === 'L2' || sr.phase === 'L3') ? sr.phase : 'L1';
+    const lSrc = autoPhaseSource(autoBreaker) ?? preContactorPhase[p];
+    const nSrc = autoBreaker ? autoNeutralSource(autoBreaker) : preContactorN;
+    add(lSrc, { nodeId: sr.id, terminalId: 'L_in' }, autoBreaker ? autoPhaseColor(autoBreaker) : p, 1.5);
+    add(nSrc, { nodeId: sr.id, terminalId: 'N' }, 'N', 1.5);
+  }
+
+  const dcPsus = shield.modules.filter((m) => m.kind === 'dc_psu');
+  for (const psu of dcPsus) {
+    const p: PhaseKey = shield.phases === 3 && (psu.phase === 'L2' || psu.phase === 'L3') ? psu.phase : 'L1';
+    const lSrc = autoPhaseSource(autoBreaker) ?? preContactorPhase[p];
+    const nSrc = autoBreaker ? autoNeutralSource(autoBreaker) : preContactorN;
+    add(lSrc, { nodeId: psu.id, terminalId: 'L_in' }, autoBreaker ? autoPhaseColor(autoBreaker) : p, 1.5);
+    add(nSrc, { nodeId: psu.id, terminalId: 'N_in' }, 'N', 1.5);
+  }
+
+  return wires;
+}
+
+// ==================== GRAPH VALIDATOR ====================
+
+interface PotentialState {
+  phases: Set<'L1' | 'L2' | 'L3'>;
+  neutrals: Set<string>; // 'N_main' | 'PEN' | `N_rcd:${id}`
+  pe: boolean;
+  dcPos: boolean;
+  dcNeg: boolean;
+  rcdZones: Set<string>;
+}
+
+function emptyState(): PotentialState {
+  return {
+    phases: new Set(),
+    neutrals: new Set(),
+    pe: false,
+    dcPos: false,
+    dcNeg: false,
+    rcdZones: new Set(),
+  };
+}
+
+function mergeState(target: PotentialState, src: PotentialState, opts?: { dropPe?: boolean; addRcdZone?: string; onlyNeutral?: string }): boolean {
+  let changed = false;
+  for (const p of src.phases) {
+    if (!target.phases.has(p)) {
+      target.phases.add(p);
+      changed = true;
+    }
+  }
+  if (opts?.onlyNeutral) {
+    if (!target.neutrals.has(opts.onlyNeutral)) {
+      target.neutrals.add(opts.onlyNeutral);
+      changed = true;
+    }
+  } else {
+    for (const n of src.neutrals) {
+      if (!target.neutrals.has(n)) {
+        target.neutrals.add(n);
+        changed = true;
+      }
+    }
+  }
+  if (!opts?.dropPe && src.pe && !target.pe) {
+    target.pe = true;
+    changed = true;
+  }
+  if (src.dcPos && !target.dcPos) {
+    target.dcPos = true;
+    changed = true;
+  }
+  if (src.dcNeg && !target.dcNeg) {
+    target.dcNeg = true;
+    changed = true;
+  }
+  for (const z of src.rcdZones) {
+    if (!target.rcdZones.has(z)) {
+      target.rcdZones.add(z);
+      changed = true;
+    }
+  }
+  if (opts?.addRcdZone && src.phases.size > 0 && !target.rcdZones.has(opts.addRcdZone)) {
+    target.rcdZones.add(opts.addRcdZone);
+    changed = true;
+  }
+  return changed;
+}
+
+export function validateWiring(shield: ShieldConfig): WiringAnalysis {
+  const wires = shield.wires ?? [];
+  const findings: WiringFinding[] = [];
+  const errorWireIds = new Set<string>();
+  const errorNodeIds = new Set<string>();
+  const terminalWireCounts = new Map<string, number>();
+
+  if (wires.length === 0) {
+    findings.push({
+      id: 'wire-empty',
+      severity: 'warning',
+      title: 'Провода ещё не разведены',
+      detail: 'Нажмите «Авторазводка по схеме» или соедините клеммы вручную (тап-тап), чтобы проверить КЗ, нули УЗО, PEN/TT и сечения перемычек.',
+    });
+    return {
+      wireCount: 0,
+      errorCount: 0,
+      warningCount: 1,
+      passCount: 0,
+      findings,
+      errorWireIds,
+      errorNodeIds,
+      terminalWireCounts,
+    };
+  }
+
+  const modMap = new Map(shield.modules.map((m) => [m.id, m]));
+  const states = new Map<string, PotentialState>();
+  const getState = (nodeId: string, termId: string): PotentialState => {
+    const key = `${nodeId}::${termId}`;
+    let st = states.get(key);
+    if (!st) {
+      st = emptyState();
+      states.set(key, st);
+    }
+    return st;
+  };
+
+  // Build wire adjacency & counts
+  const nonCombCounts = new Map<string, number>();
+  const adjWires = new Map<string, ShieldWire[]>();
+  for (const w of wires) {
+    const fk = endpointKey(w.from);
+    const tk = endpointKey(w.to);
+    terminalWireCounts.set(fk, (terminalWireCounts.get(fk) ?? 0) + 1);
+    terminalWireCounts.set(tk, (terminalWireCounts.get(tk) ?? 0) + 1);
+    if (w.style !== 'comb') {
+      nonCombCounts.set(fk, (nonCombCounts.get(fk) ?? 0) + 1);
+      nonCombCounts.set(tk, (nonCombCounts.get(tk) ?? 0) + 1);
+    }
+    if (!adjWires.has(fk)) adjWires.set(fk, []);
+    if (!adjWires.has(tk)) adjWires.set(tk, []);
+    adjWires.get(fk)!.push(w);
+    adjWires.get(tk)!.push(w);
+  }
+
+  // Seed sources
+  getState(SYS_INCOMER, 'L1').phases.add('L1');
+  if (shield.phases === 3) {
+    getState(SYS_INCOMER, 'L2').phases.add('L2');
+    getState(SYS_INCOMER, 'L3').phases.add('L3');
+  }
+  if (shield.earthing === 'TN-C-S') {
+    getState(SYS_INCOMER, 'PEN').neutrals.add('PEN');
+  } else {
+    getState(SYS_INCOMER, 'N').neutrals.add('N_main');
+  }
+  getState(SYS_PE, 'PE').pe = true;
+
+  // Track which non-selective RCDs exist
+  const rcdGroupIds = new Set(
+    shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100).map((m) => m.id),
+  );
+  for (const rcdId of rcdGroupIds) {
+    getState(rcdNBusId(rcdId), 'N').neutrals.add(`N_rcd:${rcdId}`);
+  }
+
+  // Fixed-point propagation
+  const MAX_ITERS = 24;
+  for (let iter = 0; iter < MAX_ITERS; iter++) {
+    let changed = false;
+
+    // 1. Propagate across wires (bidirectional, with special TN-C-S PEN→PE→N_main split rule)
+    for (const w of wires) {
+      const a = getState(w.from.nodeId, w.from.terminalId);
+      const b = getState(w.to.nodeId, w.to.terminalId);
+
+      // Special TN-C-S split: direct wire between sys:pe:PE and sys:n-main:N splits PEN cleanly without carrying PE onto N_main
+      const isValidTnSplitJump =
+        shield.earthing === 'TN-C-S' &&
+        ((w.from.nodeId === SYS_PE && w.to.nodeId === SYS_N_MAIN) ||
+          (w.from.nodeId === SYS_N_MAIN && w.to.nodeId === SYS_PE));
+
+      if (isValidTnSplitJump) {
+        const peSide = w.from.nodeId === SYS_PE ? a : b;
+        const nSide = w.from.nodeId === SYS_PE ? b : a;
+        if (peSide.neutrals.has('PEN') && !nSide.neutrals.has('N_main')) {
+          nSide.neutrals.add('N_main');
+          changed = true;
+        }
+        // Only propagate faults (phases / foreign RCD neutrals) across the split
+        for (const p of peSide.phases) if (!nSide.phases.has(p)) { nSide.phases.add(p); changed = true; }
+        for (const p of nSide.phases) if (!peSide.phases.has(p)) { peSide.phases.add(p); changed = true; }
+        for (const n of nSide.neutrals) {
+          if (n.startsWith('N_rcd:') && !peSide.neutrals.has(n)) {
+            peSide.neutrals.add(n);
+            changed = true;
+          }
+        }
+        continue;
+      }
+
+      if (mergeState(b, a)) changed = true;
+      if (mergeState(a, b)) changed = true;
+    }
+
+    // 2. Propagate internally through modules
+    for (const mod of shield.modules) {
+      const linkBi = (t1: string, t2: string) => {
+        const s1 = getState(mod.id, t1);
+        const s2 = getState(mod.id, t2);
+        if (mergeState(s2, s1)) changed = true;
+        if (mergeState(s1, s2)) changed = true;
+      };
+      const linkDir = (tin: string, tout: string, addRcdZone?: string, onlyNeutral?: string) => {
+        const sIn = getState(mod.id, tin);
+        const sOut = getState(mod.id, tout);
+        if (mergeState(sOut, sIn, { addRcdZone, onlyNeutral })) changed = true;
+      };
+
+      switch (mod.kind) {
+        case 'load_switch':
+        case 'ats':
+        case 'mcb':
+        case 'contactor': {
+          if (mod.poles === 1) {
+            linkDir('L_in', 'L_out');
+          } else if (mod.poles === 2) {
+            linkDir(mod.kind === 'mcb' ? 'L_in' : 'L1_in', mod.kind === 'mcb' ? 'L_out' : 'L1_out');
+            linkDir('N_in', 'N_out');
+          } else if (mod.poles === 3) {
+            linkDir('L1_in', 'L1_out');
+            linkDir('L2_in', 'L2_out');
+            linkDir('L3_in', 'L3_out');
+          } else {
+            linkDir('L1_in', 'L1_out');
+            linkDir('L2_in', 'L2_out');
+            linkDir('L3_in', 'L3_out');
+            linkDir('N_in', 'N_out');
+          }
+          break;
+        }
+        case 'cross_module': {
+          linkBi('L1_in', 'L1_out');
+          linkBi('L2_in', 'L2_out');
+          linkBi('L3_in', 'L3_out');
+          linkBi('N_in', 'N_out');
+          break;
+        }
+        case 'terminals': {
+          linkBi('L_in', 'L_out');
+          linkBi('N_in', 'N_out');
+          linkBi('PE_in', 'PE_out');
+          break;
+        }
+        case 'voltage_relay':
+        case 'priority_relay': {
+          if (mod.poles <= 2) linkDir('L_in', 'L_out');
+          else {
+            linkDir('L1_in', 'L1_out');
+            linkDir('L2_in', 'L2_out');
+            linkDir('L3_in', 'L3_out');
+          }
+          break;
+        }
+        case 'meter': {
+          if (mod.poles >= 3 && mod.modules > 2) {
+            linkDir('L1_in', 'L1_out');
+            linkDir('L2_in', 'L2_out');
+            linkDir('L3_in', 'L3_out');
+            linkDir('N_in', 'N_out');
+          } else if (mod.poles < 3) {
+            linkDir('L_in', 'L_out');
+          }
+          break;
+        }
+        case 'smart_relay': {
+          linkDir('L_in', 'L_out');
+          break;
+        }
+        case 'rcd': {
+          const isGroupRcd = (mod.rcdLeakageMa ?? 30) < 100;
+          const zone = isGroupRcd ? mod.id : undefined;
+          if (mod.poles <= 2) {
+            linkDir('L_in', 'L_out', zone);
+            if (isGroupRcd) {
+              const nIn = getState(mod.id, 'N_in');
+              if (nIn.neutrals.size > 0) {
+                if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+              }
+            } else {
+              linkDir('N_in', 'N_out');
+            }
+          } else {
+            linkDir('L1_in', 'L1_out', zone);
+            linkDir('L2_in', 'L2_out', zone);
+            linkDir('L3_in', 'L3_out', zone);
+            if (isGroupRcd) {
+              const nIn = getState(mod.id, 'N_in');
+              if (nIn.neutrals.size > 0) {
+                if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+              }
+            } else {
+              linkDir('N_in', 'N_out');
+            }
+          }
+          break;
+        }
+        case 'rcbo': {
+          const zone = mod.id;
+          if (mod.poles <= 2) {
+            linkDir('L_in', 'L_out', zone);
+            const nIn = getState(mod.id, 'N_in');
+            if (nIn.neutrals.size > 0) {
+              if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+            }
+          } else {
+            linkDir('L1_in', 'L1_out', zone);
+            linkDir('L2_in', 'L2_out', zone);
+            linkDir('L3_in', 'L3_out', zone);
+            const nIn = getState(mod.id, 'N_in');
+            if (nIn.neutrals.size > 0) {
+              if (mergeState(getState(mod.id, 'N_out'), nIn, { onlyNeutral: `N_rcd:${mod.id}` })) changed = true;
+            }
+          }
+          break;
+        }
+        case 'dc_psu': {
+          const hasL = getState(mod.id, 'L_in').phases.size > 0;
+          const hasN = getState(mod.id, 'N_in').neutrals.size > 0;
+          if (hasL && hasN) {
+            const dp = getState(mod.id, 'DC_plus');
+            const dm = getState(mod.id, 'DC_minus');
+            if (!dp.dcPos) { dp.dcPos = true; changed = true; }
+            if (!dm.dcNeg) { dm.dcNeg = true; changed = true; }
+          }
+          break;
+        }
+        case 'spd':
+          break;
+      }
+    }
+
+    if (!changed) break;
+  }
+
+  const pushFinding = (f: WiringFinding) => {
+    findings.push(f);
+    if (f.severity === 'error') {
+      f.wireIds?.forEach((id) => errorWireIds.add(id));
+      f.nodeIds?.forEach((id) => errorNodeIds.add(id));
+    }
+  };
+
+  const wiresTouching = (key: string): string[] => (adjWires.get(key) ?? []).map((w) => w.id);
+
+  // Track deduplicated terminal-net errors
+  const seenShortPhase = new Set<string>();
+  const seenShortLN = new Set<string>();
+  const seenShortLPE = new Set<string>();
+  const seenRcdNMix = new Set<string>();
+  const seenRcdNBypass = new Set<string>();
+  const seenNPe = new Set<string>();
+
+  for (const [key, st] of states.entries()) {
+    const [nodeId, termId] = key.split('::');
+    const touched = wiresTouching(key);
+    if (touched.length === 0) continue;
+    const isSysPe = nodeId === SYS_PE && termId === 'PE';
+    const nodeLabel = getNodeDisplayLabel(shield, nodeId);
+
+    // 1. Phase-to-phase short
+    if (st.phases.size >= 2 && !seenShortPhase.has(key)) {
+      seenShortPhase.add(key);
+      const list = Array.from(st.phases).sort().join(' ↔ ');
+      pushFinding({
+        id: `wire-short-phase-${key}`,
+        severity: 'error',
+        title: `Межфазное КЗ (${list}) на «${nodeLabel}»`,
+        detail: `На клемме ${termId} объединены разные фазы (${list}). Немедленно разделите проводники!`,
+        ruleRef: 'КЗ',
+        wireIds: touched,
+        nodeIds: [nodeId],
+      });
+    }
+
+    // 2. Phase-to-neutral short
+    if (st.phases.size > 0 && st.neutrals.size > 0 && !seenShortLN.has(key)) {
+      seenShortLN.add(key);
+      pushFinding({
+        id: `wire-short-ln-${key}`,
+        severity: 'error',
+        title: `Короткое замыкание L ↔ N на «${nodeLabel}»`,
+        detail: `На клемме ${termId} фаза соединена напрямую с нулём. Уберите ошибочную перемычку.`,
+        ruleRef: 'КЗ',
+        wireIds: touched,
+        nodeIds: [nodeId],
+      });
+    }
+
+    // 3. Phase-to-PE short
+    if (st.phases.size > 0 && st.pe && !seenShortLPE.has(key)) {
+      seenShortLPE.add(key);
+      pushFinding({
+        id: `wire-short-lpe-${key}`,
+        severity: 'error',
+        title: `Замыкание фазы на землю (L ↔ PE) на «${nodeLabel}»`,
+        detail: `На клемме ${termId} фаза касается защитного проводника PE — смертельно опасно!`,
+        ruleRef: 'КЗ / ЭБ',
+        wireIds: touched,
+        nodeIds: [nodeId],
+      });
+    }
+
+    // 4. Mixing neutrals of two different RCDs
+    const rcdNeutrals = Array.from(st.neutrals).filter((n) => n.startsWith('N_rcd:'));
+    if (rcdNeutrals.length >= 2 && !seenRcdNMix.has(key)) {
+      seenRcdNMix.add(key);
+      pushFinding({
+        id: `wire-rcd-n-mix-${key}`,
+        severity: 'error',
+        title: `Объединены нули разных УЗО на «${nodeLabel}»`,
+        detail: 'У каждого группового УЗО должна быть строго своя изолированная нулевая шина N — иначе УЗО будут ложно срабатывать.',
+        ruleRef: 'Правило нулей УЗО',
+        wireIds: touched,
+        nodeIds: [nodeId],
+      });
+    }
+
+    // 5. N_main shorted to RCD neutral
+    if (st.neutrals.has('N_main') && rcdNeutrals.length > 0 && !seenRcdNBypass.has(key)) {
+      seenRcdNBypass.add(key);
+      pushFinding({
+        id: `wire-rcd-n-bypass-${key}`,
+        severity: 'error',
+        title: `Ноль после УЗО объединён с общим нулём N на «${nodeLabel}»`,
+        detail: 'Ток утечки пойдёт мимо трансформатора УЗО — дифзащита начнёт постоянно выбивать.',
+        ruleRef: 'Правило нулей УЗО',
+        wireIds: touched,
+        nodeIds: [nodeId],
+      });
+    }
+
+    // 6. N–PE fault (TT: anywhere; TN-C-S: after RCD)
+    const isTnNormalSplitPoint = isSysPe && shield.earthing === 'TN-C-S' && rcdNeutrals.length === 0;
+    if (!isTnNormalSplitPoint && st.pe) {
+      const hasForbiddenN =
+        shield.earthing === 'TT'
+          ? st.neutrals.has('N_main') || rcdNeutrals.length > 0 || st.neutrals.has('PEN')
+          : rcdNeutrals.length > 0;
+      if (hasForbiddenN && !seenNPe.has(key)) {
+        seenNPe.add(key);
+        pushFinding({
+          id: `wire-n-pe-fault-${key}`,
+          severity: 'error',
+          title:
+            shield.earthing === 'TT'
+              ? `Запрещённое соединение N ↔ PE в схеме TT («${nodeLabel}»)`
+              : `Соединение N ↔ PE после УЗО («${nodeLabel}»)`,
+          detail:
+            shield.earthing === 'TT'
+              ? 'В системе TT рабочий ноль N должен быть полностью изолирован от локального контура PE!'
+              : 'После точки деления PEN и тем более после УЗО соединять N и PE запрещено (ГОСТ Р 50571.5.54-2024 п. 543.4.1).',
+          ruleRef: shield.earthing === 'TT' ? 'ПУЭ 1.7.59' : 'ГОСТ Р 50571.5.54',
+          wireIds: touched,
+          nodeIds: [nodeId],
+        });
+      }
+    }
+  }
+
+  // 7. PEN split order in TN-C-S
+  if (shield.earthing === 'TN-C-S') {
+    const penWires = wiresTouching(`${SYS_INCOMER}::PEN`);
+    if (penWires.length > 0 && !getState(SYS_PE, 'PE').neutrals.has('PEN')) {
+      pushFinding({
+        id: 'wire-pen-split-order',
+        severity: 'error',
+        title: 'Нарушен порядок деления PEN (не заведён на шину PE / ГЗШ)',
+        detail: 'В системе TN-C-S проводник PEN со ввода должен сначала приходить на шину PE (ГЗШ), и только от неё перемычкой на главную шину N — строго ДО рубильника и УЗО.',
+        ruleRef: 'ПУЭ 1.7.131 / 1.7.145',
+        wireIds: penWires,
+        nodeIds: [SYS_INCOMER, SYS_PE],
+      });
+    }
+  }
+
+  // 8–12. Module-level checks
+  for (const mod of shield.modules) {
+    const terms = getModuleTerminals(mod);
+
+    // 8. RCD zone mismatch on paired phase/neutral terminals
+    const pairs: [string, string][] = [];
+    if (mod.kind === 'mcb' && (mod.poles === 2 || mod.poles === 4)) {
+      pairs.push([mod.poles === 4 ? 'L1_in' : 'L_in', 'N_in']);
+    }
+    if (mod.kind === 'contactor') {
+      pairs.push(['A1', 'A2']);
+    }
+    if (mod.kind === 'smart_relay') {
+      pairs.push(['L_in', 'N']);
+    }
+    if (mod.kind === 'dc_psu') {
+      pairs.push(['L_in', 'N_in']);
+    }
+    for (const [lt, nt] of pairs) {
+      const lState = getState(mod.id, lt);
+      const nState = getState(mod.id, nt);
+      if (lState.rcdZones.size > 0 && nState.neutrals.size > 0) {
+        const expected = Array.from(lState.rcdZones).map((z) => `N_rcd:${z}`);
+        const matches = expected.some((en) => nState.neutrals.has(en));
+        if (!matches) {
+          pushFinding({
+            id: `wire-rcd-zone-mismatch-${mod.id}-${lt}`,
+            severity: 'error',
+            title: `Рассогласование фазы и нуля УЗО у «${mod.label}»`,
+            detail: 'УЗО будет выбивать: фаза и ноль взяты из разных групп УЗО (или ноль взят мимо УЗО). Подключите ноль от шины N того же УЗО!',
+            ruleRef: 'Правило нулей УЗО',
+            wireIds: [...wiresTouching(`${mod.id}::${lt}`), ...wiresTouching(`${mod.id}::${nt}`)],
+            nodeIds: [mod.id],
+          });
+        }
+      }
+    }
+
+    // 9. SPD missing PE
+    if (mod.kind === 'spd') {
+      const hasPhase = terms
+        .filter((t) => t.role === 'phase')
+        .some((t) => getState(mod.id, t.id).phases.size > 0);
+      if (hasPhase && !getState(mod.id, 'PE').pe) {
+        pushFinding({
+          id: `wire-spd-no-pe-${mod.id}`,
+          severity: 'error',
+          title: `УЗИП «${mod.label}» не подключён к шине PE`,
+          detail: 'Без короткого соединения с шиной PE / контуром заземления УЗИП не работает и опасен при импульсе.',
+          ruleRef: 'ГОСТ Р 50571.5.53',
+          nodeIds: [mod.id],
+        });
+      }
+    }
+
+    // 10. Missing neutral on devices that require N
+    if (['rcd', 'rcbo', 'voltage_relay', 'dc_psu', 'smart_relay'].includes(mod.kind)) {
+      const nTerm = terms.find((t) => t.role === 'neutral' && t.side === 'top');
+      const hasPhase = terms
+        .filter((t) => t.role === 'phase' && t.side === 'top')
+        .some((t) => getState(mod.id, t.id).phases.size > 0);
+      if (nTerm && hasPhase && getState(mod.id, nTerm.id).neutrals.size === 0) {
+        pushFinding({
+          id: `wire-missing-neutral-${mod.id}`,
+          severity: 'warning',
+          title: `Не подключён ноль (N) к «${mod.label}»`,
+          detail: `Клемма ${nTerm.id} не получает рабочий ноль — устройство не сможет работать или защищать сеть.`,
+          nodeIds: [mod.id],
+        });
+      }
+    }
+
+    // 11. Contactor coil unwired
+    if (mod.kind === 'contactor') {
+      const hasPower = terms
+        .filter((t) => t.role === 'phase' && t.side === 'top')
+        .some((t) => getState(mod.id, t.id).phases.size > 0);
+      const hasA1 = getState(mod.id, 'A1').phases.size > 0;
+      const hasA2 = getState(mod.id, 'A2').neutrals.size > 0;
+      if (hasPower && (!hasA1 || !hasA2)) {
+        pushFinding({
+          id: `wire-coil-unwired-${mod.id}`,
+          severity: 'warning',
+          title: `Не запитана катушка контактора «${mod.label}» (${!hasA1 ? 'A1' : ''}${!hasA1 && !hasA2 ? ' и ' : ''}${!hasA2 ? 'A2' : ''})`,
+          detail: 'Силовые контакты подведены, но на катушку A1/A2 не приходят фаза (через B2–B6) и ноль.',
+          nodeIds: [mod.id],
+        });
+      }
+    }
+
+    // 12. Unpowered module
+    if (mod.kind !== 'terminals') {
+      const isDcMcb = mod.kind === 'mcb' && (mod.supplyVoltage === 12 || mod.supplyVoltage === 24);
+      const hasInput = isDcMcb
+        ? getState(mod.id, 'L_in').dcPos
+        : terms
+            .filter((t) => t.role === 'phase' && t.side === 'top')
+            .some((t) => getState(mod.id, t.id).phases.size > 0);
+      if (!hasInput) {
+        pushFinding({
+          id: `wire-unpowered-${mod.id}`,
+          severity: 'warning',
+          title: `Модуль «${mod.label}» не получает питание на входе`,
+          detail: isDcMcb
+            ? 'Подключите вход DC-линии к выходу «+» блока питания 12/24 В.'
+            : 'Подведите фазу от ввода, кросс-модуля или вышестоящего УЗО.',
+          nodeIds: [mod.id],
+        });
+      }
+    }
+
+    // 13. Overcrowded terminal (> 2 non-comb wires per DIN module clamp)
+    if (mod.kind !== 'cross_module') {
+      for (const term of terms) {
+        const key = `${mod.id}::${term.id}`;
+        const count = nonCombCounts.get(key) ?? 0;
+        if (count > term.maxWires) {
+          pushFinding({
+            id: `wire-overcrowded-${mod.id}-${term.id}`,
+            severity: 'warning',
+            title: `Слишком много жил (${count}) в клемме ${term.label} у «${mod.label}»`,
+            detail: 'В одну клемму допускается не более 2 проводов одного сечения (в НШВИ(2)). Для разветвления используйте кросс-модуль, шинку или гребёнку.',
+            ruleRef: 'Монтаж ПуГВ',
+            wireIds: wiresTouching(key),
+            nodeIds: [mod.id],
+          });
+        }
+      }
+    }
+  }
+
+  // 14. Wire section checks (main feeders & MCB/RCBO outputs)
+  const minMain = getRecommendedInternalWireMm2(shield.incomerRating);
+  const isControlEndpoint = (ep: WireEndpoint): boolean => {
+    if (ep.terminalId === 'A1' || ep.terminalId === 'A2') return true;
+    const mod = modMap.get(ep.nodeId);
+    if (!mod) return false;
+    if (mod.kind === 'smart_relay' || mod.kind === 'dc_psu') return true;
+    if ((mod.kind === 'voltage_relay' || mod.kind === 'priority_relay') && ep.terminalId === 'N') return true;
+    if (mod.kind === 'meter' && mod.modules <= 2) return true;
+    if ((mod.kind === 'mcb' || mod.kind === 'rcbo') && mod.ratedCurrent <= 10) return true;
+    return false;
+  };
+  const isMainFeederEndpoint = (ep: WireEndpoint): boolean => {
+    if (ep.nodeId === SYS_INCOMER) return true;
+    const mod = modMap.get(ep.nodeId);
+    if (!mod) return false;
+    return ['load_switch', 'ats', 'cross_module', 'rcd'].includes(mod.kind) && ep.terminalId !== 'N_out';
+  };
+
+  for (const w of wires) {
+    if (w.conductor === 'DC+' || w.conductor === 'DC-') continue;
+    const fromControl = isControlEndpoint(w.from);
+    const toControl = isControlEndpoint(w.to);
+    if (
+      w.style !== 'comb' &&
+      !fromControl &&
+      !toControl &&
+      (isMainFeederEndpoint(w.from) || isMainFeederEndpoint(w.to)) &&
+      w.sectionMm2 < minMain
+    ) {
+      pushFinding({
+        id: `wire-undersized-${w.id}`,
+        severity: 'error',
+        title: `Тонкая перемычка ${w.sectionMm2} мм² на вводе / шине (нужно ≥ ${minMain} мм²)`,
+        detail: `При вводном автомате ${shield.incomerRating} А силовые перемычки ПуГВ должны иметь сечение не менее ${minMain} мм² Cu.`,
+        ruleRef: 'ПуГВ по вводу',
+        wireIds: [w.id],
+        nodeIds: [w.from.nodeId, w.to.nodeId],
+      });
+      continue;
+    }
+
+    // Check MCB/RCBO ratedCurrent vs wire section on non-control wires
+    for (const ep of [w.from, w.to]) {
+      const mod = modMap.get(ep.nodeId);
+      if (mod && (mod.kind === 'mcb' || mod.kind === 'rcbo') && ep.terminalId.endsWith('_out') && w.conductor !== 'N') {
+        const other = ep === w.from ? w.to : w.from;
+        if (isControlEndpoint(other)) continue;
+        const maxA = MAX_BREAKER_FOR_CABLE_CU[w.sectionMm2];
+        if (maxA && mod.ratedCurrent > maxA) {
+          pushFinding({
+            id: `wire-undersized-${w.id}-${mod.id}`,
+            severity: 'error',
+            title: `Провод ${w.sectionMm2} мм² слабее автомата ${mod.ratedCurrent} А («${mod.label}»)`,
+            detail: `Для меди ${w.sectionMm2} мм² допустимый автомат — не выше ${maxA} А.`,
+            ruleRef: 'ГОСТ Р 50571.4.43',
+            wireIds: [w.id],
+            nodeIds: [mod.id],
+          });
+        }
+      }
+    }
+  }
+
+  const errorCount = findings.filter((f) => f.severity === 'error').length;
+  const warningCount = findings.filter((f) => f.severity === 'warning').length;
+
+  if (errorCount === 0) {
+    findings.unshift({
+      id: 'wire-all-ok',
+      severity: 'pass',
+      title: `Проводка проверена: ${wires.length} соед., критических ошибок нет`,
+      detail: 'Коротких замыканий, смешивания нулей УЗО и нарушений PEN/TT не обнаружено.',
+    });
+  }
+
+  const passCount = findings.filter((f) => f.severity === 'pass').length;
+
+  return {
+    wireCount: wires.length,
+    errorCount,
+    warningCount,
+    passCount,
+    findings,
+    errorWireIds,
+    errorNodeIds,
+    terminalWireCounts,
+  };
+}

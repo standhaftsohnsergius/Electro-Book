@@ -295,4 +295,75 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('adds 3P and 4P MCBs in 3-phase shields and disables them in 1-phase shields', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    const getBtn = (label: string) =>
+      Array.from(el.querySelectorAll('.palette-item')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement;
+
+    const btn3p = getBtn('Автомат 3P (АВ)');
+    const btn4p = getBtn('Автомат 4P (АВ)');
+    expect(btn3p).toBeDefined();
+    expect(btn4p).toBeDefined();
+    expect(btn3p.disabled).toBe(false);
+    expect(btn4p.disabled).toBe(false);
+
+    act(() => {
+      btn3p.click();
+    });
+    expect(el.querySelector('.din-module.selected')?.textContent).toContain('3P · 3L');
+
+    act(() => {
+      btn4p.click();
+    });
+    expect(el.querySelector('.din-module.selected')?.textContent).toContain('4P · 3L+N');
+
+    // Switch shield to 1-phase and confirm 3P/4P buttons are disabled
+    const phasesSelect = el.querySelector('#shield-phases') as HTMLSelectElement;
+    if (phasesSelect) {
+      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+      act(() => {
+        nativeSetter.call(phasesSelect, '1');
+        phasesSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(getBtn('Автомат 3P (АВ)').disabled).toBe(true);
+      expect(getBtn('Автомат 4P (АВ)').disabled).toBe(true);
+    }
+
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('switches to Wiring tab, runs auto-wiring with 0 errors, renders SVG wires, and keeps zero nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    const wiringTab = Array.from(el.querySelectorAll('.pill-btn')).find((b) =>
+      b.textContent?.includes('Проводка'),
+    ) as HTMLButtonElement;
+    expect(wiringTab).toBeDefined();
+    act(() => {
+      wiringTab.click();
+    });
+
+    const autoBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Авторазводка по схеме'),
+    ) as HTMLButtonElement;
+    expect(autoBtn).toBeDefined();
+    act(() => {
+      autoBtn.click();
+    });
+
+    expect(el.querySelectorAll('.wiring-wire-group').length).toBeGreaterThan(5);
+    expect(el.textContent).toContain('критических ошибок нет');
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

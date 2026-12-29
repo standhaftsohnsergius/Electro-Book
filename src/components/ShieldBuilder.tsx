@@ -8,6 +8,7 @@ import {
   ArrowUp,
   BookmarkCheck,
   BookOpen,
+  Cable,
   CheckCircle2,
   ClipboardCopy,
   Copy,
@@ -56,6 +57,12 @@ import {
   saveSavedShields,
   validateAndNormalizeShield,
 } from '../lib/shieldStorage';
+import {
+  generateAutoWiring,
+  getNodeTerminals,
+  rcdNBusId,
+  validateWiring,
+} from '../lib/wiringEngine';
 import type {
   DinModule,
   EarthingSystem,
@@ -65,13 +72,15 @@ import type {
   RcdType,
   ShieldConfig,
   ShieldPurpose,
+  ShieldWire,
   TripCurve,
 } from '../types/electrical';
 import { DoorSchedule } from './DoorSchedule';
 import { ShareShieldModal } from './ShareShieldModal';
 import { SingleLineDiagram } from './SingleLineDiagram';
+import { WiringEditor } from './WiringEditor';
 
-type BuilderView = 'rails' | 'singleline' | 'schedule' | 'audit' | 'bom' | 'stickers';
+type BuilderView = 'rails' | 'wiring' | 'singleline' | 'schedule' | 'audit' | 'bom' | 'stickers';
 
 const MAX_HISTORY = 40;
 
@@ -263,6 +272,7 @@ export function ShieldBuilder() {
   }, [savedShields]);
 
   const analysis = useMemo(() => analyzeShield(shield), [shield]);
+  const wiringAnalysis = useMemo(() => validateWiring(shield), [shield]);
   const bom = useMemo(() => generateBom(shield, analysis), [shield, analysis]);
   const matchingEnclosures = useMemo(() => getMatchingEnclosures(shield, analysis), [shield, analysis]);
   const bomCost = useMemo(
@@ -299,6 +309,39 @@ export function ShieldBuilder() {
     showToast(`Загружен шаблон: ${preset.name}`);
   };
 
+  const pruneInvalidWires = (cfg: ShieldConfig): ShieldConfig => {
+    if (!cfg.wires || cfg.wires.length === 0) return cfg;
+    const valid = cfg.wires.filter((w) => {
+      const fromTerms = getNodeTerminals(cfg, w.from.nodeId);
+      const toTerms = getNodeTerminals(cfg, w.to.nodeId);
+      return (
+        fromTerms.some((t) => t.id === w.from.terminalId) &&
+        toTerms.some((t) => t.id === w.to.terminalId)
+      );
+    });
+    return { ...cfg, wires: valid.length > 0 ? valid : undefined };
+  };
+
+  const handleChangeWires = (nextWires: ShieldWire[]) => {
+    commitShield((prev) => ({
+      ...prev,
+      wires: nextWires.length > 0 ? nextWires : undefined,
+    }));
+  };
+
+  const handleAutoWire = () => {
+    commitShield((prev) => ({
+      ...prev,
+      wires: generateAutoWiring(prev),
+    }));
+    showToast('Авторазводка проводов выполнена!');
+  };
+
+  const handleClearWires = () => {
+    commitShield((prev) => ({ ...prev, wires: undefined }));
+    showToast('Все провода удалены');
+  };
+
   const updateShieldField = <K extends keyof ShieldConfig>(key: K, value: ShieldConfig[K]) => {
     commitShield((prev) => {
       const next = { ...prev, [key]: value };
@@ -310,28 +353,45 @@ export function ShieldBuilder() {
         next.modules = prev.modules.map((m) =>
           m.phase === 'L2' || m.phase === 'L3' || m.phase === '3P' ? { ...m, phase: 'L1', poles: Math.min(2, m.poles) as 1 | 2 } : m,
         );
+        return pruneInvalidWires(next);
+      }
+      if (key === 'earthing') {
+        return pruneInvalidWires(next);
       }
       return next;
     });
   };
 
   const updateModule = (id: string, patch: Partial<DinModule>) => {
-    commitShield((prev) => ({
-      ...prev,
-      modules: prev.modules.map((m) => (m.id === id ? { ...m, ...patch } : m)),
-    }));
+    commitShield((prev) =>
+      pruneInvalidWires({
+        ...prev,
+        modules: prev.modules.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      }),
+    );
   };
 
   const addModuleFromTemplate = (templateIdx: number) => {
     const tpl = PALETTE_TEMPLATES[templateIdx];
+    if (shield.phases === 1 && (tpl.id === 'mcb-3p' || tpl.id === 'mcb-4p')) {
+      showToast('3P/4P автоматы доступны только в 3-фазном щите (переключите сеть на 3Ф)');
+      return;
+    }
     const safeRail = Math.min(targetRail, shield.railCount - 1);
     const id = `m-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const newMod = tpl.create(id, safeRail, shield.phases);
     if (newMod.kind === 'mcb') {
-      const matchingRcd = shield.modules.find((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) <= 30);
-      if (matchingRcd) {
-        newMod.parentRcdId = matchingRcd.id;
-        if (matchingRcd.phase !== '3P') newMod.phase = matchingRcd.phase;
+      if (newMod.poles >= 3) {
+        const matching3pRcd = shield.modules.find((m) => m.kind === 'rcd' && m.poles >= 3 && (m.rcdLeakageMa ?? 30) <= 30);
+        if (matching3pRcd) {
+          newMod.parentRcdId = matching3pRcd.id;
+        }
+      } else {
+        const matchingRcd = shield.modules.find((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) <= 30);
+        if (matchingRcd) {
+          newMod.parentRcdId = matchingRcd.id;
+          if (matchingRcd.phase !== '3P') newMod.phase = matchingRcd.phase;
+        }
       }
     }
     commitShield((prev) => ({ ...prev, modules: [...prev.modules, newMod] }));
@@ -352,12 +412,23 @@ export function ShieldBuilder() {
   };
 
   const deleteModule = (id: string) => {
-    commitShield((prev) => ({
-      ...prev,
-      modules: prev.modules
-        .filter((m) => m.id !== id)
-        .map((m) => (m.parentRcdId === id ? { ...m, parentRcdId: undefined } : m)),
-    }));
+    const deadBus = rcdNBusId(id);
+    commitShield((prev) => {
+      const remainingWires = prev.wires?.filter(
+        (w) =>
+          w.from.nodeId !== id &&
+          w.to.nodeId !== id &&
+          w.from.nodeId !== deadBus &&
+          w.to.nodeId !== deadBus,
+      );
+      return {
+        ...prev,
+        modules: prev.modules
+          .filter((m) => m.id !== id)
+          .map((m) => (m.parentRcdId === id ? { ...m, parentRcdId: undefined } : m)),
+        wires: remainingWires && remainingWires.length > 0 ? remainingWires : undefined,
+      };
+    });
     if (selectedId === id) setSelectedId(null);
   };
 
@@ -713,6 +784,19 @@ export function ShieldBuilder() {
         <button type="button" className={`pill-btn ${activeView === 'rails' ? 'active' : ''}`} onClick={() => setActiveView('rails')}>
           <Layers size={15} />
           DIN-рейки
+        </button>
+        <button type="button" className={`pill-btn ${activeView === 'wiring' ? 'active' : ''}`} onClick={() => setActiveView('wiring')}>
+          <Cable size={15} />
+          Проводка
+          {wiringAnalysis.errorCount > 0 ? (
+            <span className="badge badge-danger mono" style={{ padding: '1px 6px' }}>
+              {wiringAnalysis.errorCount}
+            </span>
+          ) : wiringAnalysis.wireCount > 0 ? (
+            <span className="badge badge-ok mono" style={{ padding: '1px 6px' }}>
+              {wiringAnalysis.wireCount}
+            </span>
+          ) : null}
         </button>
         <button type="button" className={`pill-btn ${activeView === 'singleline' ? 'active' : ''}`} onClick={() => setActiveView('singleline')}>
           <GitBranch size={15} />
@@ -1666,17 +1750,22 @@ export function ShieldBuilder() {
                 </div>
               </div>
               <div className="palette-grid">
-                {PALETTE_TEMPLATES.map((tpl, idx) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    className="palette-item"
-                    onClick={() => addModuleFromTemplate(idx)}
-                  >
-                    <span className="palette-item-title">+ {tpl.title}</span>
-                    <span className="palette-item-meta">{tpl.meta}</span>
-                  </button>
-                ))}
+                {PALETTE_TEMPLATES.map((tpl, idx) => {
+                  const disabledFor1P = shield.phases === 1 && (tpl.id === 'mcb-3p' || tpl.id === 'mcb-4p');
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      className="palette-item"
+                      disabled={disabledFor1P}
+                      title={disabledFor1P ? 'Доступно для 3-фазного щита (400/230 В)' : undefined}
+                      onClick={() => addModuleFromTemplate(idx)}
+                    >
+                      <span className="palette-item-title">+ {tpl.title}</span>
+                      <span className="palette-item-meta">{tpl.meta}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1709,6 +1798,21 @@ export function ShieldBuilder() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* VIEW 1B: INTERACTIVE WIRING EDITOR (STAGE 1 MVP) */}
+      {activeView === 'wiring' && (
+        <div className="builder-non-print">
+          <WiringEditor
+            shield={shield}
+            selectedModuleId={selectedId}
+            onSelectModule={setSelectedId}
+            wiringAnalysis={wiringAnalysis}
+            onChangeWires={handleChangeWires}
+            onAutoWire={handleAutoWire}
+            onClearWires={handleClearWires}
+          />
         </div>
       )}
 
@@ -1752,6 +1856,21 @@ export function ShieldBuilder() {
                 <span className="badge badge-ok mono">{analysis.passCount} ок</span>
               </div>
             </div>
+
+            {shield.wires && shield.wires.length > 0 && (
+              <div
+                className={`callout ${wiringAnalysis.errorCount > 0 ? 'danger' : 'ok'}`}
+                style={{ marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
+              >
+                <div style={{ fontSize: '0.82rem' }}>
+                  <strong>Проверка проводки (соединений):</strong> {wiringAnalysis.wireCount} соед. ·{' '}
+                  {wiringAnalysis.errorCount} ошиб. · {wiringAnalysis.warningCount} замеч.
+                </div>
+                <button type="button" className="btn btn-sm" onClick={() => setActiveView('wiring')}>
+                  <Cable size={13} /> Перейти в Проводку
+                </button>
+              </div>
+            )}
 
             <div className="audit-list">
               {analysis.findings.map((f) => (

@@ -9,7 +9,10 @@ import type {
   RcdType,
   ShieldConfig,
   ShieldPurpose,
+  ShieldWire,
   TripCurve,
+  WireConductor,
+  WireStyle,
 } from '../types/electrical';
 
 export const CURRENT_SCHEMA_VERSION = 2;
@@ -43,6 +46,8 @@ const VALID_CURVES: ReadonlySet<TripCurve> = new Set(['B', 'C', 'D']);
 const VALID_RCD_TYPES: ReadonlySet<RcdType> = new Set(['A', 'AC', 'A-S', 'AC-S', 'F', 'B']);
 const VALID_RCD_MECH: ReadonlySet<RcdMechanism> = new Set(['electromechanical', 'electronic']);
 const VALID_LEAKAGES: ReadonlySet<number> = new Set([10, 30, 100, 300]);
+const VALID_CONDUCTORS: ReadonlySet<WireConductor> = new Set(['L1', 'L2', 'L3', 'N', 'PE', 'PEN', 'DC+', 'DC-']);
+const VALID_WIRE_STYLES: ReadonlySet<WireStyle> = new Set(['wire', 'comb']);
 const VALID_PRIORITIES: ReadonlySet<LoadPriority> = new Set(['critical', 'normal', 'non_priority']);
 const VALID_SUPPLIES: ReadonlySet<number> = new Set([230, 400, 24, 12]);
 const VALID_MODS_PER_RAIL: ReadonlySet<number> = new Set([12, 18, 24]);
@@ -227,6 +232,51 @@ export function validateAndNormalizeShield(
     }
   }
 
+  // Validate optional wires array
+  const validNodeIds = new Set<string>(['sys:incomer', 'sys:pe', 'sys:n-main']);
+  for (const idItem of seenIds) validNodeIds.add(idItem);
+  for (const mod of modules) {
+    if (mod.kind === 'rcd' && (mod.rcdLeakageMa ?? 30) < 100) {
+      validNodeIds.add(`sys:n-rcd:${mod.id}`);
+    }
+  }
+
+  const wires: ShieldWire[] = [];
+  const seenWireIds = new Set<string>();
+  if (Array.isArray(raw.wires)) {
+    for (let i = 0; i < raw.wires.length; i++) {
+      const rw = raw.wires[i];
+      if (!isRecord(rw)) continue;
+      const from = rw.from;
+      const to = rw.to;
+      if (!isRecord(from) || !isRecord(to)) continue;
+      if (typeof from.nodeId !== 'string' || typeof from.terminalId !== 'string') continue;
+      if (typeof to.nodeId !== 'string' || typeof to.terminalId !== 'string') continue;
+      if (!validNodeIds.has(from.nodeId) || !validNodeIds.has(to.nodeId)) continue;
+      if (from.nodeId === to.nodeId && from.terminalId === to.terminalId) continue;
+      if (typeof rw.conductor !== 'string' || !VALID_CONDUCTORS.has(rw.conductor as WireConductor)) continue;
+      if (!isFiniteNum(rw.sectionMm2) || rw.sectionMm2 < 0.5 || rw.sectionMm2 > 50) continue;
+
+      const rawId = typeof rw.id === 'string' && rw.id.trim() ? rw.id.trim().slice(0, 60) : `w-${i + 1}`;
+      const wireId = seenWireIds.has(rawId) ? `${rawId}-${i}` : rawId;
+      seenWireIds.add(wireId);
+
+      const style: WireStyle =
+        typeof rw.style === 'string' && VALID_WIRE_STYLES.has(rw.style as WireStyle)
+          ? (rw.style as WireStyle)
+          : 'wire';
+
+      wires.push({
+        id: wireId,
+        from: { nodeId: from.nodeId.trim().slice(0, 80), terminalId: from.terminalId.trim().slice(0, 32) },
+        to: { nodeId: to.nodeId.trim().slice(0, 80), terminalId: to.terminalId.trim().slice(0, 32) },
+        conductor: rw.conductor as WireConductor,
+        sectionMm2: Number(rw.sectionMm2),
+        style,
+      });
+    }
+  }
+
   // Determine explicit shield purpose (with clean legacy fallback)
   let purpose: ShieldPurpose = 'distribution';
   if (raw.purpose === 'metering' || raw.purpose === 'distribution') {
@@ -253,6 +303,7 @@ export function validateAndNormalizeShield(
       railCount,
       modulesPerRail,
       modules,
+      ...(wires.length > 0 ? { wires } : {}),
     },
   };
 }
@@ -448,6 +499,20 @@ export function encodeShieldToShareParam(shield: ShieldConfig, compactForQr = fa
       if (!compactForQr && mod.note) compact.nt = mod.note;
       return compact;
     }),
+    ...(!compactForQr && shield.wires && shield.wires.length > 0
+      ? {
+          w: shield.wires.map((w) => [
+            w.id,
+            w.from.nodeId,
+            w.from.terminalId,
+            w.to.nodeId,
+            w.to.terminalId,
+            w.conductor,
+            w.sectionMm2,
+            w.style === 'comb' ? 1 : 0,
+          ]),
+        }
+      : {}),
   };
 
   const json = JSON.stringify(payload);
@@ -467,6 +532,19 @@ export function decodeShieldFromShareParam(
     if (!isRecord(parsed) || !Array.isArray(parsed.m)) {
       return { ok: false, error: 'Некорректный формат ссылки щита.' };
     }
+
+    const expandedWires = Array.isArray(parsed.w)
+      ? parsed.w
+          .filter((item): item is unknown[] => Array.isArray(item) && item.length >= 7)
+          .map((item) => ({
+            id: item[0],
+            from: { nodeId: item[1], terminalId: item[2] },
+            to: { nodeId: item[3], terminalId: item[4] },
+            conductor: item[5],
+            sectionMm2: item[6],
+            style: item[7] === 1 ? 'comb' : 'wire',
+          }))
+      : undefined;
 
     const expanded = {
       id: typeof parsed.i === 'string' ? parsed.i : `shared-${Date.now()}`,
@@ -515,6 +593,7 @@ export function decodeShieldFromShareParam(
         if (typeof item.nt === 'string') mod.note = item.nt;
         return mod;
       }),
+      ...(expandedWires ? { wires: expandedWires } : {}),
     };
 
     return validateAndNormalizeShield(expanded);
