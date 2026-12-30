@@ -178,7 +178,7 @@ export function ShieldBuilder() {
 
   // Direct DIN-rail wiring & clipped ghost-path state (opt-in — false by default for realistic shield)
   const [railWiringOpen, setRailWiringOpen] = useState<boolean>(false);
-  const [ghostMode, setGhostMode] = useState<GhostMode>('all');
+  const [ghostMode, setGhostMode] = useState<GhostMode>('focus');
   const [railLayer, setRailLayer] = useState<RailLayerFilter>('all');
   const [onlySelectedMod, setOnlySelectedMod] = useState<boolean>(false);
   const [highlightFinding, setHighlightFinding] = useState<WiringFinding | null>(null);
@@ -1285,8 +1285,8 @@ export function ShieldBuilder() {
                 <div className="rail-tools-row rail-tools-sub">
                   <span className="rail-tools-label">Призрачный путь (за устройствами):</span>
                   {([
-                    ['all', 'Все'],
                     ['focus', 'При выборе'],
+                    ['all', 'Все'],
                     ['off', 'Скрыть'],
                   ] as [GhostMode, string][]).map(([mode, lbl]) => (
                     <button
@@ -1406,11 +1406,11 @@ export function ShieldBuilder() {
                 </div>
                 <span className="mono desktop-only-hint" style={{ fontSize: '0.75rem', color: 'var(--ink-secondary)' }}>
                   {showRailWires
-                    ? 'Тап по клеммам-винтам — провод · клик по НШВИ — настройка'
+                    ? 'Наведите на модуль — подсветка его цепей · клик по винтам — провод · клик по НШВИ — правка'
                     : 'Перетаскивайте модули мышью · Ctrl+Z — отмена'}
                 </span>
                 <span className="mono mobile-only-hint" style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)' }}>
-                  {showRailWires ? 'Тап по клеммам — провод · Свайп ←→' : 'Тап по модулю — настройка · Свайп ←→'}
+                  {showRailWires ? 'Тап по модулю — его цепи · тап по винтам — провод · Свайп ←→' : 'Тап по модулю — настройка · Свайп ←→'}
                 </span>
               </div>
 

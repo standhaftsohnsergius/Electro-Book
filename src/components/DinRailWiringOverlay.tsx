@@ -54,31 +54,50 @@ interface MeasuredTerm {
 interface StageGeometry {
   w: number;
   h: number;
-  busMidY: number;
-  railMidY: Record<number, number>;
+  busBotY: number;
+  railTopY: Record<number, number>;
+  railBotY: Record<number, number>;
   terms: Map<string, MeasuredTerm>;
   occluders: OccluderRect[];
   textShields: OccluderRect[];
 }
 
-function getGhostStrokeColor(conductor: ShieldWire['conductor'], isErrOrFault: boolean): string {
-  if (isErrOrFault) return '#f87171';
+function getConductorLaneGroup(conductor: ShieldWire['conductor']): number {
   switch (conductor) {
     case 'L1':
-      return '#e0823d';
+      return 0;
     case 'L2':
-      return '#94a3b8';
+      return 1;
     case 'L3':
-      return '#cbd5e1';
+      return 2;
     case 'N':
-      return '#60a5fa';
+      return 3;
     case 'PE':
     case 'PEN':
-      return '#4ade80';
     case 'DC+':
-      return '#f87171';
     case 'DC-':
-      return '#94a3b8';
+      return 4;
+  }
+}
+
+function getGhostStrokeColor(conductor: ShieldWire['conductor'], isErrOrFault: boolean): string {
+  if (isErrOrFault) return '#ef4444';
+  switch (conductor) {
+    case 'L1':
+      return '#b45309';
+    case 'L2':
+      return '#64748b';
+    case 'L3':
+      return '#707e90';
+    case 'N':
+      return '#2563eb';
+    case 'PE':
+    case 'PEN':
+      return '#16a34a';
+    case 'DC+':
+      return '#ef4444';
+    case 'DC-':
+      return '#64748b';
   }
 }
 
@@ -134,8 +153,8 @@ function buildFallbackGeometry(shield: ShieldConfig): StageGeometry {
   const terms = new Map<string, MeasuredTerm>();
   const occluders: OccluderRect[] = [];
   const buses = getSystemBuses(shield);
-  const busMidY = 26;
-  let bx = 24;
+  const busBotY = 42;
+  let bx = 34;
   for (const bus of buses) {
     const bw = Math.max(96, bus.terminals.length * 28 + 20);
     occluders.push({ x: bx, y: 10, w: bw, h: 32, rx: 6 });
@@ -150,13 +169,15 @@ function buildFallbackGeometry(shield: ShieldConfig): StageGeometry {
     bx += bw + 10;
   }
 
-  const railMidY: Record<number, number> = {};
+  const railTopY: Record<number, number> = {};
+  const railBotY: Record<number, number> = {};
   let maxW = Math.max(640, bx + 24);
   for (let r = 0; r < shield.railCount; r++) {
-    const railTop = 82 + r * 224;
-    railMidY[r] = railTop + 98;
+    const railTop = 82 + r * 244;
+    railTopY[r] = railTop + 20;
+    railBotY[r] = railTop + 176;
     const mods = shield.modules.filter((m) => m.railIndex === r);
-    let cx = 24;
+    let cx = 34;
     for (const mod of mods) {
       const mw = Math.max(unitPx, mod.modules * unitPx);
       occluders.push({ x: cx, y: railTop + 20, w: mw, h: 156, rx: 6 });
@@ -186,9 +207,10 @@ function buildFallbackGeometry(shield: ShieldConfig): StageGeometry {
 
   return {
     w: maxW,
-    h: 82 + shield.railCount * 224 + 24,
-    busMidY,
-    railMidY,
+    h: 82 + shield.railCount * 244 + 24,
+    busBotY,
+    railTopY,
+    railBotY,
     terms,
     occluders,
     textShields: [],
@@ -264,19 +286,34 @@ export function DinRailWiringOverlay({
         });
       });
 
-      const railMidY: Record<number, number> = {};
+      const railTopY: Record<number, number> = {};
+      const railBotY: Record<number, number> = {};
       el.querySelectorAll<HTMLElement>('[data-rail-band]').forEach((band) => {
         const idx = Number(band.dataset.railBand);
         if (!Number.isFinite(idx)) return;
-        const r = band.getBoundingClientRect();
-        railMidY[idx] = r.top - stageRect.top + r.height / 2 + el.scrollTop;
+        const modEls = band.querySelectorAll<HTMLElement>('.din-module');
+        if (modEls.length > 0) {
+          let minTop = Infinity;
+          let maxBot = -Infinity;
+          modEls.forEach((m) => {
+            const mr = m.getBoundingClientRect();
+            minTop = Math.min(minTop, mr.top - stageRect.top + el.scrollTop);
+            maxBot = Math.max(maxBot, mr.bottom - stageRect.top + el.scrollTop);
+          });
+          railTopY[idx] = minTop;
+          railBotY[idx] = maxBot;
+        } else {
+          const r = band.getBoundingClientRect();
+          railTopY[idx] = r.top + 24 - stageRect.top + el.scrollTop;
+          railBotY[idx] = r.bottom - 24 - stageRect.top + el.scrollTop;
+        }
       });
 
       const busBand = el.querySelector<HTMLElement>('[data-bus-band]');
-      let busMidY = 26;
+      let busBotY = 42;
       if (busBand) {
         const br = busBand.getBoundingClientRect();
-        busMidY = br.top - stageRect.top + br.height / 2 + el.scrollTop;
+        busBotY = br.bottom - stageRect.top + el.scrollTop;
       }
 
       const occluders: OccluderRect[] = [];
@@ -293,7 +330,9 @@ export function DinRailWiringOverlay({
       });
 
       const textShields: OccluderRect[] = [];
-      el.querySelectorAll<HTMLElement>('.din-label-text, .din-rating, .din-led-screen').forEach((node) => {
+      el.querySelectorAll<HTMLElement>(
+        '.din-label-text, .din-rating, .din-subtag, .din-led-screen, .din-toggle-area, .din-footer-tags',
+      ).forEach((node) => {
         const r = node.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) return;
         textShields.push({
@@ -305,7 +344,7 @@ export function DinRailWiringOverlay({
         });
       });
 
-      setGeom({ w: stageW, h: stageH, busMidY, railMidY, terms, occluders, textShields });
+      setGeom({ w: stageW, h: stageH, busBotY, railTopY, railBotY, terms, occluders, textShields });
     };
 
     measure();
@@ -329,6 +368,12 @@ export function DinRailWiringOverlay({
 
   const effectiveGeom = geom ?? buildFallbackGeometry(shield);
 
+  const spotlightActive =
+    hoveredModuleId !== null ||
+    selectedWireId !== null ||
+    highlightWireIds.size > 0 ||
+    pendingFrom !== null;
+
   const wireRenderItems = useMemo(() => {
     const items: Array<{
       wire: ShieldWire;
@@ -350,10 +395,20 @@ export function DinRailWiringOverlay({
       isFault: boolean;
       isEnergized: boolean;
       isNeutralLive: boolean;
+      isSpotlighted: boolean;
       ghostOpacity: number;
     }> = [];
 
-    const stubLen = 12;
+    const stubLen = 10;
+
+    const busChanY = (idx: number, g: number) =>
+      effectiveGeom.busBotY + 7 + ((g + (idx % 2)) % 5) * 3.0;
+    const topChanY = (railIdx: number, idx: number, g: number) =>
+      (effectiveGeom.railTopY[railIdx] ?? 100) - 9 - ((g + (idx % 2)) % 6) * 2.8;
+    const botChanY = (railIdx: number, idx: number, g: number) =>
+      (effectiveGeom.railBotY[railIdx] ?? 260) + 9 + ((g + (idx % 2)) % 6) * 2.8;
+    const leftDuctX = (idx: number, g: number) =>
+      7 + ((g + (idx % 2)) % 6) * 3.4;
 
     visibleWires.forEach((w, idx) => {
       const from = effectiveGeom.terms.get(`${w.from.nodeId}::${w.from.terminalId}`);
@@ -370,22 +425,32 @@ export function DinRailWiringOverlay({
       const ghostColor = getGhostStrokeColor(w.conductor, isErr || isFault);
       const isGroundStripe = !isErr && !isFault && (w.conductor === 'PE' || w.conductor === 'PEN');
       const isDarkSheath = !isErr && !isFault && (w.conductor === 'L2' || w.conductor === 'DC-');
+      const laneGroup = getConductorLaneGroup(w.conductor);
 
-      const touchesFocus =
+      const isSpotlighted =
+        isSelected ||
+        isHi ||
+        isErr ||
+        isFault ||
         (hoveredModuleId !== null &&
           (w.from.nodeId === hoveredModuleId || w.to.nodeId === hoveredModuleId)) ||
-        (selectedModuleId !== null &&
-          (w.from.nodeId === selectedModuleId || w.to.nodeId === selectedModuleId)) ||
         (pendingFrom !== null &&
           (w.from.nodeId === pendingFrom.nodeId || w.to.nodeId === pendingFrom.nodeId));
 
+      const touchesFocus =
+        isSpotlighted ||
+        (selectedModuleId !== null &&
+          (w.from.nodeId === selectedModuleId || w.to.nodeId === selectedModuleId));
+
       let ghostOpacity = 0;
       if (isSelected || isHi || isErr || isFault) {
-        ghostOpacity = 0.86;
+        ghostOpacity = 0.9;
+      } else if (isSpotlighted) {
+        ghostOpacity = 0.85;
+      } else if (ghostMode === 'focus') {
+        ghostOpacity = touchesFocus ? 0.68 : 0;
       } else if (ghostMode === 'all') {
-        ghostOpacity = touchesFocus ? 0.66 : 0.24;
-      } else if (ghostMode === 'focus' && touchesFocus) {
-        ghostOpacity = 0.62;
+        ghostOpacity = touchesFocus ? 0.72 : 0.24;
       }
 
       const dir1 = from.side === 'top' ? -1 : 1;
@@ -416,80 +481,90 @@ export function DinRailWiringOverlay({
           isFault,
           isEnergized,
           isNeutralLive,
+          isSpotlighted,
           ghostOpacity: 0,
         });
         return;
       }
 
       const fCol = getFerruleColor(w.sectionMm2);
-      const tuckDx1 = to.x >= from.x ? (from.x < effectiveGeom.w - 30 ? 6 : -6) : (from.x > 30 ? -6 : 6);
-      const tuckDx2 = from.x <= to.x ? (to.x > 30 ? -6 : 6) : (to.x < effectiveGeom.w - 30 ? 6 : -6);
+      const stubFromPath = pointsToRoundedPath(
+        [{ x: from.x, y: from.y }, { x: from.x, y: from.y + dir1 * stubLen }],
+        2,
+      );
+      const stubToPath = pointsToRoundedPath(
+        [{ x: to.x, y: to.y }, { x: to.x, y: to.y + dir2 * stubLen }],
+        2,
+      );
 
-      const stub1Out: Pt = { x: from.x, y: from.y + dir1 * stubLen };
-      const stub1Tuck: Pt = { x: from.x + tuckDx1, y: from.y + dir1 * stubLen };
-      const stub2Out: Pt = { x: to.x, y: to.y + dir2 * stubLen };
-      const stub2Tuck: Pt = { x: to.x + tuckDx2, y: to.y + dir2 * stubLen };
-
-      const stubFromPath = pointsToRoundedPath([{ x: from.x, y: from.y }, stub1Out, stub1Tuck], 4);
-      const stubToPath = pointsToRoundedPath([{ x: to.x, y: to.y }, stub2Out, stub2Tuck], 4);
-
-      const laneOffset = ((idx % 9) - 4) * 4.5;
-      const fromBaseY =
-        from.railIdx === -1
-          ? effectiveGeom.busMidY + ((idx % 5) - 2) * 3
-          : (effectiveGeom.railMidY[from.railIdx] ?? from.y + 80) + laneOffset;
-      const toBaseY =
-        to.railIdx === -1
-          ? effectiveGeom.busMidY + ((idx % 5) - 2) * 3
-          : (effectiveGeom.railMidY[to.railIdx] ?? to.y + 80) + laneOffset;
-
-      // Continuous smooth trajectory from terminal edge → U-bend → rear channel / side duct → terminal edge
+      // Master-electrician corridor routing:
+      // - Horizontal bundles ALWAYS stay in corridors outside device faces (busbar / top / bottom channels).
+      // - Cross-rail trunks ALWAYS descend cleanly inside the LEFT vertical duct (zero crossing of reserve slots).
+      // - Only same-rail opposite-side feeders climb straight vertically behind a module as a crisp Ghost Path.
       let fullPts: Pt[];
-      if (from.railIdx === to.railIdx) {
-        if (from.railIdx === -1) {
-          // Bus-to-bus jumper routes neatly along the channel just underneath the busbar strip
-          const busChanY = Math.max(from.y, to.y) + 12 + (idx % 4) * 3.5;
-          fullPts = [
-            { x: from.x, y: from.y },
-            { x: from.x, y: busChanY },
-            { x: to.x, y: busChanY },
-            { x: to.x, y: to.y },
-          ];
-        } else {
-          fullPts = [
-            { x: from.x, y: from.y },
-            stub1Out,
-            stub1Tuck,
-            { x: stub1Tuck.x, y: fromBaseY },
-            { x: stub2Tuck.x, y: fromBaseY },
-            stub2Tuck,
-            stub2Out,
-            { x: to.x, y: to.y },
-          ];
-        }
-      } else {
-        const useLeft = (from.x + to.x) / 2 < effectiveGeom.w / 2;
-        const ductX = useLeft
-          ? Math.max(5, 6 + (idx % 5) * 3.3)
-          : Math.min(effectiveGeom.w - 5, effectiveGeom.w - 6 - (idx % 5) * 3.3);
-        const midFromY = from.railIdx === -1 ? from.y + 14 + (idx % 4) * 3 : fromBaseY;
-        const midToY = to.railIdx === -1 ? to.y + 14 + (idx % 4) * 3 : toBaseY;
-
+      if (from.railIdx === -1 && to.railIdx === -1) {
+        const y = busChanY(idx, laneGroup);
         fullPts = [
           { x: from.x, y: from.y },
-          stub1Out,
-          ...(from.railIdx === -1 ? [] : [stub1Tuck]),
-          { x: from.railIdx === -1 ? from.x : stub1Tuck.x, y: midFromY },
-          { x: ductX, y: midFromY },
-          { x: ductX, y: midToY },
-          { x: to.railIdx === -1 ? to.x : stub2Tuck.x, y: midToY },
-          ...(to.railIdx === -1 ? [] : [stub2Tuck]),
-          stub2Out,
+          { x: from.x, y },
+          { x: to.x, y },
+          { x: to.x, y: to.y },
+        ];
+      } else if (from.railIdx === to.railIdx && from.side === to.side) {
+        const y =
+          from.side === 'top'
+            ? topChanY(from.railIdx, idx, laneGroup)
+            : botChanY(from.railIdx, idx, laneGroup);
+        fullPts = [
+          { x: from.x, y: from.y },
+          { x: from.x, y },
+          { x: to.x, y },
+          { x: to.x, y: to.y },
+        ];
+      } else if (from.railIdx === to.railIdx && from.side !== to.side) {
+        const fromY =
+          from.side === 'top'
+            ? topChanY(from.railIdx, idx, laneGroup)
+            : botChanY(from.railIdx, idx, laneGroup);
+        const toY =
+          to.side === 'top'
+            ? topChanY(to.railIdx, idx, laneGroup)
+            : botChanY(to.railIdx, idx, laneGroup);
+        const climbSign = from.x <= to.x ? -1 : 1;
+        const climbX = to.x + climbSign * (8 + (idx % 3) * 2.5);
+        fullPts = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: fromY },
+          { x: climbX, y: fromY },
+          { x: climbX, y: toY },
+          { x: to.x, y: toY },
+          { x: to.x, y: to.y },
+        ];
+      } else {
+        const startY =
+          from.railIdx === -1
+            ? busChanY(idx, laneGroup)
+            : from.side === 'top'
+              ? topChanY(from.railIdx, idx, laneGroup)
+              : botChanY(from.railIdx, idx, laneGroup);
+        const endY =
+          to.railIdx === -1
+            ? busChanY(idx, laneGroup)
+            : to.side === 'top'
+              ? topChanY(to.railIdx, idx, laneGroup)
+              : botChanY(to.railIdx, idx, laneGroup);
+        const ductX = leftDuctX(idx, laneGroup);
+        fullPts = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: startY },
+          { x: ductX, y: startY },
+          { x: ductX, y: endY },
+          { x: to.x, y: endY },
           { x: to.x, y: to.y },
         ];
       }
 
-      const fullPath = pointsToRoundedPath(fullPts, 6);
+      const fullPath = pointsToRoundedPath(fullPts, 5);
 
       items.push({
         wire: w,
@@ -509,6 +584,7 @@ export function DinRailWiringOverlay({
         isFault,
         isEnergized,
         isNeutralLive,
+        isSpotlighted,
         ghostOpacity,
       });
     });
@@ -532,7 +608,7 @@ export function DinRailWiringOverlay({
 
   return (
     <>
-      {/* Back layer (z-index: 1) — solid 3D insulated wires visible outside devices & tucked behind opaque modules (z-index: 2) */}
+      {/* Back layer (z-index: 1) — solid 3D insulated wires in dedicated outer corridors & left cable duct */}
       <svg
         className="din-wires-back"
         width={effectiveGeom.w}
@@ -543,25 +619,34 @@ export function DinRailWiringOverlay({
         {wireRenderItems.map((item) => {
           if (item.isComb || !item.fullPath) return null;
           const isDim = simActive && !item.isEnergized && !item.isNeutralLive && !item.isFault && !item.isErr;
-          const baseW = item.isSelected || item.isHi || item.isErr || item.isFault ? 3.2 : 2.5;
+          const hasFocus = item.isSelected || item.isHi || item.isErr || item.isFault || item.isSpotlighted;
+          const baseW = hasFocus ? 3.1 : 2.2;
+          const groupOpacity =
+            spotlightActive && !item.isSpotlighted
+              ? 0.16
+              : isDim
+                ? 0.32
+                : item.isSpotlighted
+                  ? 1
+                  : 0.94;
           return (
-            <g key={`back-${item.wire.id}`} opacity={isDim ? 0.34 : 0.96}>
-              {(item.isSelected || item.isHi || item.isErr || item.isFault) && (
+            <g key={`back-${item.wire.id}`} opacity={groupOpacity}>
+              {hasFocus && (
                 <path
                   d={item.fullPath}
                   fill="none"
-                  stroke={item.isErr || item.isFault ? 'rgba(220,38,38,0.34)' : 'rgba(198,107,43,0.38)'}
-                  strokeWidth={baseW + 4.5}
+                  stroke={item.isErr || item.isFault ? 'rgba(220,38,38,0.34)' : 'rgba(198,107,43,0.34)'}
+                  strokeWidth={baseW + 4.2}
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
               )}
-              {/* Dark outer casing shadow for realistic 3D insulation */}
+              {/* Outer casing rim for 3D insulation clarity */}
               <path
                 d={item.fullPath}
                 fill="none"
-                stroke={item.isDarkSheath ? 'rgba(226, 232, 240, 0.34)' : 'rgba(15, 23, 34, 0.36)'}
-                strokeWidth={baseW + 1.2}
+                stroke={item.isDarkSheath ? 'rgba(226, 232, 240, 0.34)' : 'rgba(15, 23, 34, 0.32)'}
+                strokeWidth={baseW + 1.0}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -580,7 +665,7 @@ export function DinRailWiringOverlay({
                   d={item.fullPath}
                   fill="none"
                   stroke="#facc15"
-                  strokeWidth={Math.max(1.2, baseW - 0.6)}
+                  strokeWidth={Math.max(1.1, baseW - 0.6)}
                   strokeDasharray="4 4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -591,8 +676,8 @@ export function DinRailWiringOverlay({
                 <path
                   d={item.fullPath}
                   fill="none"
-                  stroke="rgba(255, 255, 255, 0.52)"
-                  strokeWidth={1.15}
+                  stroke="rgba(255, 255, 255, 0.5)"
+                  strokeWidth={1.1}
                   strokeDasharray="6 10"
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -604,7 +689,7 @@ export function DinRailWiringOverlay({
         })}
       </svg>
 
-      {/* Front layer (z-index: 3) — clipped behind-device Ghost Path + unclipped combs & НШВИ ferrules */}
+      {/* Front layer (z-index: 3) — clipped behind-device Ghost Path with 100% clean text cutout + unclipped combs & НШВИ ferrules */}
       <svg
         className="din-wires-front"
         width={effectiveGeom.w}
@@ -631,24 +716,24 @@ export function DinRailWiringOverlay({
               <rect key={i} x={oc.x} y={oc.y} width={oc.w} height={oc.h} rx={oc.rx} fill="white" />
             ))}
             {effectiveGeom.textShields.map((ts, i) => (
-              <rect key={`ts-${i}`} x={ts.x} y={ts.y} width={ts.w} height={ts.h} rx={ts.rx} fill="#363636" />
+              <rect key={`ts-${i}`} x={ts.x} y={ts.y} width={ts.w} height={ts.h} rx={ts.rx} fill="black" />
             ))}
           </mask>
         </defs>
 
-        {/* Ghost Path clipped STRICTLY to device & busbar rectangles and dimmed under text — pointer-events: none */}
+        {/* Ghost Path clipped STRICTLY to device & busbar rectangles and 100% masked out under text/controls */}
         <g clipPath={`url(#${clipId})`} mask={`url(#${maskId})`} className="din-ghost-layer">
           {wireRenderItems.map((item) => {
             if (item.isComb || !item.fullPath || item.ghostOpacity <= 0) return null;
-            const strokeW = item.isSelected || item.isHi || item.isErr || item.isFault ? 2.6 : 1.8;
+            const strokeW = item.isSelected || item.isHi || item.isErr || item.isFault || item.isSpotlighted ? 2.5 : 1.75;
             return (
               <g key={`ghost-${item.wire.id}`} className="din-wire-ghost">
                 {(item.isSelected || item.isHi || item.isErr || item.isFault) && (
                   <path
                     d={item.fullPath}
                     fill="none"
-                    stroke={item.isErr || item.isFault ? 'rgba(248,113,113,0.34)' : 'rgba(240,138,66,0.3)'}
-                    strokeWidth={strokeW + 3.6}
+                    stroke={item.isErr || item.isFault ? 'rgba(239,68,68,0.34)' : 'rgba(240,138,66,0.3)'}
+                    strokeWidth={strokeW + 3.4}
                     strokeLinejoin="round"
                     strokeLinecap="round"
                   />
@@ -673,11 +758,12 @@ export function DinRailWiringOverlay({
         {wireRenderItems.map((item) => {
           if (!item.isComb || !item.combPath || !item.combTeethPath) return null;
           const isDim = simActive && !item.isEnergized && !item.isNeutralLive && !item.isFault && !item.isErr;
+          const combOpacity = spotlightActive && !item.isSpotlighted ? 0.22 : isDim ? 0.45 : 1;
           return (
             <g
               key={`comb-${item.wire.id}`}
               className="din-wire-stub-hit"
-              opacity={isDim ? 0.45 : 1}
+              opacity={combOpacity}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectWire(item.wire.id);
