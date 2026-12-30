@@ -164,7 +164,18 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Мощность критичных нагрузок (кВт)</label>
-              <input type="number" step="0.1" min="0.2" max="20" className="input mono" value={bkLoadKw} onChange={(e) => setBkLoadKw(Number(e.target.value) || 0.5)} />
+              <input
+                type="number"
+                step="0.1"
+                min="0.2"
+                max="20"
+                className="input mono"
+                value={bkLoadKw}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setBkLoadKw(Number.isFinite(v) && v >= 0.2 ? v : 0.2);
+                }}
+              />
             </div>
             <div className="field">
               <label>Вводной автомат дома (А)</label>
@@ -176,7 +187,18 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
               <>
                 <div className="field">
                   <label>Время автономии (часов)</label>
-                  <input type="number" step="0.5" min="0.5" max="48" className="input mono" value={bkHours} onChange={(e) => setBkHours(Number(e.target.value) || 1)} />
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    max="48"
+                    className="input mono"
+                    value={bkHours}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setBkHours(Number.isFinite(v) && v >= 0.5 ? v : 0.5);
+                    }}
+                  />
                 </div>
                 <div className="field">
                   <label>Напряжение АКБ</label>
@@ -250,10 +272,16 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
                 <div className="result-kpi-value">≥ {bkRes.backupCableCuMm2} мм²</div>
               </div>
               {bkMode === 'ups' && (
-                <div className="result-kpi" style={{ gridColumn: '1 / -1' }}>
-                  <div className="result-kpi-label">Необходимый запас энергии АКБ</div>
-                  <div className="result-kpi-value">≈ {bkRes.requiredBatteryWh} Вт·ч ({bkHours} ч при {bkLoadKw} кВт)</div>
-                </div>
+                <>
+                  <div className="result-kpi">
+                    <div className="result-kpi-label">Мощность инвертора ИБП</div>
+                    <div className="result-kpi-value">≥ {bkRes.recommendedGeneratorKva} кВА</div>
+                  </div>
+                  <div className="result-kpi">
+                    <div className="result-kpi-label">Запас энергии АКБ</div>
+                    <div className="result-kpi-value">≈ {bkRes.requiredBatteryWh} Вт·ч</div>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -277,11 +305,33 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           <div className="inspector-fields">
             <div className="field">
               <label>Общая площадь комнаты (м²)</label>
-              <input type="number" step="0.5" min="1" max="100" className="input mono" value={fhArea} onChange={(e) => setFhArea(Number(e.target.value) || 1)} />
+              <input
+                type="number"
+                step="0.5"
+                min="1"
+                max="100"
+                className="input mono"
+                value={fhArea}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setFhArea(Number.isFinite(v) && v >= 1 ? v : 1);
+                }}
+              />
             </div>
             <div className="field">
               <label>Занято мебелью / сантехникой (%)</label>
-              <input type="number" step="5" min="0" max="70" className="input mono" value={fhFurn} onChange={(e) => setFhFurn(Number(e.target.value) || 0)} />
+              <input
+                type="number"
+                step="5"
+                min="0"
+                max="70"
+                className="input mono"
+                value={fhFurn}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setFhFurn(Number.isFinite(v) ? Math.min(70, Math.max(0, v)) : 0);
+                }}
+              />
             </div>
             <div className="field">
               <label>Удельная мощность</label>
@@ -294,15 +344,47 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Часов работы в сутки</label>
-              <input type="number" min="1" max="24" className="input mono" value={fhHours} onChange={(e) => setFhHours(Number(e.target.value) || 0)} />
+              <input
+                type="number"
+                min="0"
+                max="24"
+                className="input mono"
+                value={fhHours}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setFhHours(Number.isFinite(v) ? Math.min(24, Math.max(0, v)) : 0);
+                }}
+              />
             </div>
             <div className="field">
               <label>Коэффициент включения (%)</label>
-              <input type="number" min="10" max="100" step="5" className="input mono" value={fhDuty} onChange={(e) => setFhDuty(Number(e.target.value) || 40)} />
+              <input
+                type="number"
+                min="10"
+                max="100"
+                step="5"
+                className="input mono"
+                value={fhDuty}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setFhDuty(Number.isFinite(v) ? Math.min(100, Math.max(10, v)) : 40);
+                }}
+              />
             </div>
             <div className="field">
               <label>Тариф (₽ / кВт·ч)</label>
-              <input type="number" min="1" max="25" step="0.5" className="input mono" value={fhTariff} onChange={(e) => setFhTariff(Number(e.target.value) || 6)} />
+              <input
+                type="number"
+                min="0"
+                max="50"
+                step="0.5"
+                className="input mono"
+                value={fhTariff}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setFhTariff(Number.isFinite(v) && v >= 0 ? v : 0);
+                }}
+              />
             </div>
           </div>
           <p style={{ fontSize: '0.82rem', color: 'var(--ink-secondary)', marginTop: 12 }}>
@@ -334,12 +416,20 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
           </div>
 
-          <div className={`callout ${fhRes.needsContactor ? 'warn' : 'ok'}`}>
-            {fhRes.needsContactor ? <AlertTriangle size={18} className="callout-icon" /> : <CheckCircle2 size={18} className="callout-icon" />}
+          <div className={`callout ${fhRes.exceedsSingleCircuit ? 'danger' : fhRes.needsContactor ? 'warn' : 'ok'}`}>
+            {fhRes.needsContactor || fhRes.exceedsSingleCircuit ? <AlertTriangle size={18} className="callout-icon" /> : <CheckCircle2 size={18} className="callout-icon" />}
             <div>
-              {fhRes.needsContactor
-                ? 'Внимание: ток близок к лимиту обычного терморегулятора (16 А)! Подключайте через модульный контактор (на 25–40 А) либо делите пол на 2 регулятора. '
-                : 'Обычный терморегулятор на 16 А справится напрямую. '}
+              {fhRes.exceedsSingleCircuit ? (
+                <>
+                  <strong>Превышена мощность одной линии (100 А / 25 мм² Cu):</strong> разбейте обогрев на несколько независимых зон с отдельными автоматами и контакторами ({fhRes.recommendedContactorA} А+).{' '}
+                </>
+              ) : fhRes.needsContactor ? (
+                <>
+                  <strong>Ток выше лимита обычного терморегулятора (16 А):</strong> подключайте через модульный контактор на <strong>{fhRes.recommendedContactorA} А</strong> либо делите пол на несколько регуляторов.{' '}
+                </>
+              ) : (
+                'Обычный терморегулятор на 16 А справится напрямую. '
+              )}
               {fhRes.rcdNote}
             </div>
           </div>
@@ -365,7 +455,17 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Ёмкость батареи авто (кВт·ч)</label>
-              <input type="number" min="20" max="150" className="input mono" value={evBatt} onChange={(e) => setEvBatt(Number(e.target.value) || 60)} />
+              <input
+                type="number"
+                min="20"
+                max="150"
+                className="input mono"
+                value={evBatt}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setEvBatt(Number.isFinite(v) && v >= 5 ? v : 5);
+                }}
+              />
             </div>
             <div className="field">
               <label>Вводной автомат дома (А)</label>
@@ -382,11 +482,32 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Длина кабеля до Wallbox (м)</label>
-              <input type="number" min="1" max="150" className="input mono" value={evLen} onChange={(e) => setEvLen(Number(e.target.value) || 10)} />
+              <input
+                type="number"
+                min="1"
+                max="150"
+                className="input mono"
+                value={evLen}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setEvLen(Number.isFinite(v) && v >= 1 ? v : 1);
+                }}
+              />
             </div>
             <div className="field">
               <label>Базовая нагрузка дома (кВт)</label>
-              <input type="number" step="0.5" min="0" max="30" className="input mono" value={evBaseKw} onChange={(e) => setEvBaseKw(Number(e.target.value) || 0)} />
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="30"
+                className="input mono"
+                value={evBaseKw}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setEvBaseKw(Number.isFinite(v) && v >= 0 ? v : 0);
+                }}
+              />
             </div>
           </div>
         </div>
@@ -413,6 +534,25 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
           </div>
 
+          {evRes.phaseIncompatible && (
+            <div className="callout danger">
+              <AlertTriangle size={18} className="callout-icon" />
+              <div style={{ fontSize: '0.85rem' }}>
+                <strong>Несовместимость с однофазным вводом:</strong> станция на {evPower} кВт рассчитана на 3 фазы (400 В).
+                На 1-фазной сети выберите 3,7 или 7,4 кВт либо подайте заявку на увеличение мощности и 3-фазный ввод.
+              </div>
+            </div>
+          )}
+
+          {!evRes.dropOk && (
+            <div className="callout warn">
+              <AlertTriangle size={18} className="callout-icon" />
+              <div style={{ fontSize: '0.85rem' }}>
+                Даже при {evRes.recommendedCableCuMm2} мм² Cu падение напряжения ({evRes.voltageDropPct}%) превышает 3% — сократите длину линии или выберите кабель большего сечения.
+              </div>
+            </div>
+          )}
+
           <div className={`callout ${evRes.headroomOk ? 'ok' : 'warn'}`}>
             {evRes.headroomOk ? <CheckCircle2 size={18} className="callout-icon" /> : <AlertTriangle size={18} className="callout-icon" />}
             <div style={{ fontSize: '0.85rem' }}>
@@ -428,6 +568,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
   }
 
   if (active === 'stabilizer') {
+    const clampedStMinU = Math.min(230, Math.max(90, stMinU));
     return (
       <div className="calc-grid">
         <div className="card">
@@ -435,11 +576,33 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           <div className="inspector-fields">
             <div className="field">
               <label>Суммарная мощность нагрузки (Вт)</label>
-              <input type="number" step="100" min="200" max="20000" className="input mono" value={stLoadW} onChange={(e) => setStLoadW(Number(e.target.value) || 500)} />
+              <input
+                type="number"
+                step="100"
+                min="200"
+                max="20000"
+                className="input mono"
+                value={stLoadW}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setStLoadW(Number.isFinite(v) && v >= 50 ? v : 50);
+                }}
+              />
             </div>
             <div className="field">
               <label>Минимальное входное напряжение (В)</label>
-              <input type="number" step="5" min="110" max="220" className="input mono" value={stMinU} onChange={(e) => setStMinU(Number(e.target.value) || 170)} />
+              <input
+                type="number"
+                step="5"
+                min="90"
+                max="230"
+                className="input mono"
+                value={stMinU}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setStMinU(Number.isFinite(v) ? Math.min(230, Math.max(90, v)) : 170);
+                }}
+              />
             </div>
             <div className="field full">
               <label>Тип защищаемой техники</label>
@@ -466,7 +629,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
                 <div className="result-kpi-value">{stRes.recommendedVa} ВА</div>
               </div>
               <div className="result-kpi">
-                <div className="result-kpi-label">Потеря мощности при {stMinU} В</div>
+                <div className="result-kpi-label">Сохранение мощности при {clampedStMinU} В</div>
                 <div className="result-kpi-value">×{stRes.deratingFactor}</div>
               </div>
             </div>
@@ -474,7 +637,8 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
 
           <div className="callout info">
             <div>
-              <strong>Рекомендуемый тип: {stRes.recommendedType}.</strong> {stRes.comparisonNote}
+              <strong>Рекомендуемый тип: {stRes.recommendedType}.</strong> {stRes.comparisonNote}{' '}
+              Принято в расчёте: cos φ = <strong>{stRes.cosPhiUsed}</strong>, номинал сети 230 В (ГОСТ 29322-2014).
             </div>
           </div>
         </div>
@@ -490,7 +654,18 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           <div className="inspector-fields">
             <div className="field">
               <label>Сопротивление внешней сети (Ом)</label>
-              <input type="number" step="0.05" min="0.1" max="2" className="input mono" value={scGrid} onChange={(e) => setScGrid(Number(e.target.value) || 0.3)} />
+              <input
+                type="number"
+                step="0.05"
+                min="0.1"
+                max="2"
+                className="input mono"
+                value={scGrid}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScGrid(Number.isFinite(v) && v >= 0.05 ? v : 0.05);
+                }}
+              />
             </div>
             <div className="field">
               <label>Номинал автомата линии (А)</label>
@@ -500,7 +675,17 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Длина ввода (м)</label>
-              <input type="number" min="0" max="300" className="input mono" value={scFeederLen} onChange={(e) => setScFeederLen(Number(e.target.value) || 0)} />
+              <input
+                type="number"
+                min="0"
+                max="300"
+                className="input mono"
+                value={scFeederLen}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScFeederLen(Number.isFinite(v) && v >= 0 ? v : 0);
+                }}
+              />
             </div>
             <div className="field">
               <label>Ввод: сечение (мм²) и металл</label>
@@ -516,7 +701,17 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
             <div className="field">
               <label>Длина отходящей линии Cu (м)</label>
-              <input type="number" min="1" max="200" className="input mono" value={scLineLen} onChange={(e) => setScLineLen(Number(e.target.value) || 1)} />
+              <input
+                type="number"
+                min="1"
+                max="200"
+                className="input mono"
+                value={scLineLen}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScLineLen(Number.isFinite(v) && v >= 1 ? v : 1);
+                }}
+              />
             </div>
             <div className="field">
               <label>Сечение линии Cu (мм²)</label>
@@ -569,6 +764,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
   }
 
   // active === 'conduit' (conduit fill + lighting)
+  const hasAnyCable = conduitRes.totalCableAreaMm2 > 0;
   return (
     <div className="grid-2">
       <div className="card">
@@ -586,7 +782,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
                 style={{ width: 72 }}
                 value={c.count}
                 onChange={(e) => {
-                  const val = Math.max(0, Number(e.target.value) || 0);
+                  const val = Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0)));
                   setCables((prev) => prev.map((it, i) => (i === idx ? { ...it, count: val } : it)));
                 }}
               />
@@ -594,12 +790,32 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           ))}
         </div>
 
-        <div className="callout ok" style={{ marginBottom: 12 }}>
+        <div className={`callout ${!hasAnyCable ? 'info' : conduitRes.hasValidOption ? 'ok' : 'danger'}`} style={{ marginBottom: 10 }}>
+          {!hasAnyCable || conduitRes.hasValidOption ? (
+            <CheckCircle2 size={18} className="callout-icon" />
+          ) : (
+            <AlertTriangle size={18} className="callout-icon" />
+          )}
           <div>
-            Суммарная площадь кабелей: <strong className="mono">{conduitRes.totalCableAreaMm2} мм²</strong>.
-            Рекомендация: <strong>{conduitRes.recommendedName}</strong>.
+            {!hasAnyCable ? (
+              'Укажите хотя бы один кабель, чтобы подобрать гофру или кабель-канал.'
+            ) : (
+              <>
+                Суммарная площадь кабелей: <strong className="mono">{conduitRes.totalCableAreaMm2} мм²</strong>.
+                Рекомендация: <strong>{conduitRes.recommendedName}</strong>.
+              </>
+            )}
           </div>
         </div>
+
+        {conduitRes.hasMixedVoltage && (
+          <div className="callout danger" style={{ marginBottom: 12 }}>
+            <AlertTriangle size={18} className="callout-icon" />
+            <div style={{ fontSize: '0.83rem' }}>
+              <strong>Силовые 230 В и слаботочка (UTP/витая пара) в одной трубе запрещены</strong> без сплошной перегородки или разнесения по трассам (ПУЭ 2.1.16, ГОСТ Р 50571.5.52 п. 528.1) — риск наводок и пробоя изоляции.
+            </div>
+          </div>
+        )}
 
         <div className="table-wrap">
           <table className="data-table">
@@ -628,7 +844,17 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
         <div className="inspector-fields" style={{ marginBottom: 14 }}>
           <div className="field">
             <label>Площадь комнаты (м²)</label>
-            <input type="number" min="2" max="150" className="input mono" value={ltArea} onChange={(e) => setLtArea(Number(e.target.value) || 10)} />
+            <input
+              type="number"
+              min="1"
+              max="150"
+              className="input mono"
+              value={ltArea}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setLtArea(Number.isFinite(v) && v >= 1 ? v : 1);
+              }}
+            />
           </div>
           <div className="field">
             <label>Норма освещённости (СП 52.13330.2016 / СанПиН)</label>
@@ -642,11 +868,33 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           </div>
           <div className="field">
             <label>Поток 1 светильника (лм)</label>
-            <input type="number" step="50" min="100" max="5000" className="input mono" value={ltLm} onChange={(e) => setLtLm(Number(e.target.value) || 500)} />
+            <input
+              type="number"
+              step="50"
+              min="100"
+              max="5000"
+              className="input mono"
+              value={ltLm}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setLtLm(Number.isFinite(v) && v >= 50 ? v : 50);
+              }}
+            />
           </div>
           <div className="field">
             <label>Суммарная LED-лента (Вт)</label>
-            <input type="number" step="6" min="0" max="500" className="input mono" value={ltLedW} onChange={(e) => setLtLedW(Number(e.target.value) || 0)} />
+            <input
+              type="number"
+              step="6"
+              min="0"
+              max="500"
+              className="input mono"
+              value={ltLedW}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setLtLedW(Number.isFinite(v) && v >= 0 ? v : 0);
+              }}
+            />
           </div>
         </div>
 

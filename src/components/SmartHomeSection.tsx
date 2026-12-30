@@ -6,7 +6,7 @@ type SmartDiagram = 'master' | 'monitoring' | 'contactor';
 const SMART_HARDWARE = [
   {
     role: '3Ф энергомониторинг (CT-клещи)',
-    models: 'Shelly Pro 3EM (LAN/MQTT), Wiren Board WB-MAP3E (Modbus RTU), Eastron SDM630',
+    models: 'Shelly Pro 3EM (LAN/MQTT), Wiren Board WB-MAP3E (Modbus RTU), Eastron SDM630MCT',
     protocol: 'Ethernet / MQTT / Modbus',
     dinWidth: '1–4 M',
     why: 'Не рвут силовые шины! Передают в Home Assistant ток, напряжение, мощность и перекос по каждой фазе L1/L2/L3 в реальном времени.',
@@ -20,14 +20,14 @@ const SMART_HARDWARE = [
   },
   {
     role: 'Автономные импульсные реле (железный бэкап)',
-    models: 'Eltako ES12 / EUD12, Меандр РИО-1 / РИО-2, Finder 26/27 серия',
+    models: 'Eltako ES12 / EUD12, Меандр РИО-1 / РИО-2, Finder 20 / 13 серия',
     protocol: 'Сухой контакт / 230 В (без ПО)',
     dinWidth: '1 M',
     why: 'Свет с кнопок в коридоре/проходных точках работает десятилетиями даже если полностью выключен сервер умного дома.',
   },
   {
     role: 'Силовые тихие контакторы (мастер / бойлер)',
-    models: 'ABB ESB20/40/63 (AC/DC), Hager ESC/ERC, IEK ARMAT КМ (тихая серия)',
+    models: 'ABB ESB…N (20/40/63, AC/DC), Hager ESC…S, IEK ARMAT КМ (тихая серия)',
     protocol: 'Катушка 230 В AC/DC или 24 В DC',
     dinWidth: '2–3 M',
     why: 'Берут на себя силовую нагрузку 20–63 А по сигналу от умного реле или клавиши мастер-выключателя; не гудят ночью.',

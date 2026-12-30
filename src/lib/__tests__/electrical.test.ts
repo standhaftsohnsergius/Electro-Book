@@ -466,4 +466,94 @@ describe('shieldEngine PUE auditor', () => {
     expect(badRes.findings.find((f) => f.id === 'mcb-phase-mismatch-bad2p')?.severity).toBe('error');
     expect(badRes.findings.find((f) => f.id === 'mcb-phase-mismatch-bad3p')?.severity).toBe('error');
   });
+
+  it('uses separate 1F vs 3F ampacity, hot ΔU resistivity, safe NaN handling, and breaker <= ampacity', () => {
+    const line1f = calculateCableAndBreaker({
+      powerKw: 11,
+      phases: 1,
+      material: 'cu',
+      lengthM: 25,
+      cosPhi: 1.0,
+      maxDropPct: 5,
+      mounting: 'concealed',
+    });
+    const line3f = calculateCableAndBreaker({
+      powerKw: 11,
+      phases: 3,
+      material: 'cu',
+      lengthM: 25,
+      cosPhi: 1.0,
+      maxDropPct: 5,
+      mounting: 'concealed',
+    });
+    expect(line1f.recommendedBreakerA).toBeLessThanOrEqual(line1f.ampacityA);
+    expect(line3f.recommendedBreakerA).toBeLessThanOrEqual(line3f.ampacityA);
+    expect(line1f.recommendedSection).toBeGreaterThan(line3f.recommendedSection);
+
+    // Hot Cu resistivity (0.0225) gives higher ΔU than cold (0.0175)
+    // 1Ф: I = 3500/230 = 15.22A, ΔU = 2 * 20 * 15.22 * 0.0225 / 2.5 = 5.48V -> 2.38%
+    const dropTest = calculateCableAndBreaker({
+      powerKw: 3.5,
+      phases: 1,
+      material: 'cu',
+      lengthM: 20,
+      cosPhi: 1.0,
+      maxDropPct: 5,
+      mounting: 'concealed',
+    });
+    expect(dropTest.voltageDropPct).toBeGreaterThan(2.2);
+
+    // NaN / negative inputs safely clamp without producing NaN
+    const safeRes = calculateCableAndBreaker({
+      powerKw: -5,
+      phases: 1,
+      material: 'cu',
+      lengthM: NaN,
+      cosPhi: 0,
+      maxDropPct: -1,
+      mounting: 'concealed',
+    });
+    expect(Number.isFinite(safeRes.currentA)).toBe(true);
+    expect(Number.isFinite(safeRes.voltageDropPct)).toBe(true);
+  });
+
+  it('enforces exact ГОСТ 22483-2021 R20 diameter boundary and kettle measurement invariants', () => {
+    // 2.5 mm² Cu max R20 = 7.41 Ohm/km -> min d = sqrt(4 * 17.241 / (pi * 7.41)) ≈ 1.721 -> ceil 1.73
+    expect(checkWireDiameter(1.73, 2.5).estimatedR20OhmKm).toBeLessThanOrEqual(7.41);
+    expect(checkWireDiameter(1.72, 2.5).estimatedR20OhmKm).toBeGreaterThan(7.41);
+    expect(checkWireDiameter(1.72, 2.5).verdict).toBe('undersized');
+
+    // Inverted L-PE > L-N is flagged as measurementInvalid
+    const invalid = estimateEarthingByKettle(2000, 220, 235);
+    expect(invalid.measurementInvalid).toBe(true);
+    expect(invalid.status).toBe('poor');
+
+    // >166 Ohm fails TT 300mA touch-voltage criterion
+    const highR = estimateEarthingByKettle(2000, 230, 12);
+    expect(highR.estimatedResistanceOhm).toBeGreaterThan(166);
+    expect(highR.status).toBe('poor');
+  });
+
+  it('allows 4xN neutral cross-module in 1-phase shields and keeps preset-garage-bath phase imbalance <= 30%', () => {
+    const apt = JSON.parse(JSON.stringify(SHIELD_PRESETS.find((p) => p.id === 'preset-apt-1f-40a')!)) as ShieldConfig;
+    apt.modules.push({
+      id: 'apt-cm-n',
+      kind: 'cross_module',
+      railIndex: 1,
+      label: 'Кросс нулей 4×7',
+      phase: 'N',
+      poles: 4,
+      modules: 4,
+      ratedCurrent: 100,
+      crossMode: 'neutrals',
+      crossHoles: 7,
+    });
+    const aptRes = analyzeShield(apt);
+    expect(aptRes.errorCount).toBe(0);
+    expect(aptRes.findings.some((f) => f.id.includes('single-phase-mismatch-apt-cm-n'))).toBe(false);
+
+    const garage = SHIELD_PRESETS.find((p) => p.id === 'preset-garage-bath')!;
+    const garageRes = analyzeShield(garage);
+    expect(garageRes.maxPhaseImbalancePct).toBeLessThanOrEqual(30);
+  });
 });

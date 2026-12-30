@@ -5,12 +5,12 @@ const SIM_STEPS = [
   { label: '5 мА', ma: 5, scenario: 'Естественная фоновая утечка исправного кабеля и техники', kind: 'leakage' as const },
   { label: '10 мА', ma: 10, scenario: 'Утечка во влажной зоне (ванная, тёплый пол, бойлер)', kind: 'leakage' as const },
   { label: '30 мА', ma: 30, scenario: 'Опасная утечка через тело человека (предел жилой защиты)', kind: 'leakage' as const },
-  { label: '50 мА', ma: 50, scenario: 'Ток неотпускания — мышцы сводит, оторваться сам человек не может', kind: 'leakage' as const },
+  { label: '50 мА', ma: 50, scenario: 'Опасный ток! Выше порога неотпускания (10–15 мА) и близко к фибрилляции (50–80 мА)', kind: 'leakage' as const },
   { label: '80 мА', ma: 80, scenario: 'Смертельно опасный ток (фибрилляция сердца)! Автомат его не видит', kind: 'leakage' as const },
   { label: '1 А (1000 мА)', ma: 1000, scenario: 'Крупная утечка / пробой изоляции на корпус (автомат 16А молчит!)', kind: 'leakage' as const },
   { label: '16 А', ma: 16000, scenario: 'Номинальная рабочая нагрузка линии 2,5 мм² (~3,6 кВт)', kind: 'load' as const },
   { label: '24 А', ma: 24000, scenario: 'Перегрузка (1,5×In): сработает тепловой расцепитель автомата через минуты', kind: 'overload' as const },
-  { label: '64 А', ma: 64000, scenario: 'Слабое КЗ (4×In): B16 отрубит мгновенно (0,01 с), C16 ещё ждёт тепловой!', kind: 'short' as const },
+  { label: '64 А', ma: 64000, scenario: 'Слабое КЗ (4×In): B16 отрубит мгновенно (3–5×In), C16 ещё ждёт тепловой!', kind: 'short' as const },
   { label: '160 А', ma: 160000, scenario: 'Короткое замыкание (10×In): мгновенно сработают и B16, и C16', kind: 'short' as const },
 ];
 
@@ -20,16 +20,25 @@ export function CurrentProtectionSimulator() {
 
   const rcd10Trips = step.kind === 'leakage' && step.ma >= 10;
   const rcd30Trips = step.kind === 'leakage' && step.ma >= 30;
-  const mcbBTripsInstant = step.ma >= 48000;
-  const mcbBTripsThermal = step.ma >= 23200 && step.ma < 48000;
-  const mcbCTripsInstant = step.ma >= 80000;
-  const mcbCTripsThermal = step.ma >= 23200 && step.ma < 80000;
+  const mcbBTripsInstant = step.ma >= 80000;
+  const mcbBTripsThermal = step.ma >= 23200 && step.ma < 80000;
+  const mcbCTripsInstant = step.ma >= 160000;
+  const mcbCTripsThermal = step.ma >= 23200 && step.ma < 160000;
 
   const statusFill = (tripped: boolean, thermal = false) => {
     if (tripped) return '#1d8a4b';
     if (thermal) return '#d97706';
     return '#cbd5e1';
   };
+
+  const rcdIdleLabel =
+    step.kind === 'load'
+      ? 'Держит (I(L)=I(N))'
+      : step.kind === 'overload'
+        ? 'НЕ ВИДИТ ПЕРЕГРУЗ'
+        : step.kind === 'short'
+          ? 'НЕ РЕАГИРУЕТ НА КЗ'
+          : 'Держит';
 
   return (
     <div className="diagram-panel">
@@ -55,18 +64,23 @@ export function CurrentProtectionSimulator() {
         />
         <div
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            fontSize: '0.72rem',
+            display: 'grid',
+            gridTemplateColumns: `repeat(${SIM_STEPS.length}, 1fr)`,
+            fontSize: '0.68rem',
             color: 'var(--ink-muted)',
             marginTop: 4,
+            textAlign: 'center',
           }}
           className="mono"
         >
           <span>5 мА</span>
-          <span>30 мА</span>
-          <span>80 мА</span>
+          <span>10</span>
+          <span>30</span>
+          <span>50</span>
+          <span>80</span>
+          <span>1 А</span>
           <span>16 А</span>
+          <span>24 А</span>
           <span>64 А</span>
           <span>160 А</span>
         </div>
@@ -95,37 +109,41 @@ export function CurrentProtectionSimulator() {
               x: 16,
               title: 'УЗО 10 мА',
               sub: 'Санузел / мокрые зоны',
-              state: rcd10Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : step.kind !== 'leakage' ? 'НЕ РЕАГИРУЕТ НА КЗ' : 'Держит',
+              state: rcd10Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : rcdIdleLabel,
               color: statusFill(rcd10Trips),
             },
             {
               x: 202,
               title: 'УЗО 30 мА',
               sub: 'Защита человека (макс.)',
-              state: rcd30Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : step.kind !== 'leakage' ? 'НЕ РЕАГИРУЕТ НА КЗ' : 'Держит',
+              state: rcd30Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : rcdIdleLabel,
               color: statusFill(rcd30Trips),
             },
             {
               x: 388,
               title: 'Автомат B16',
-              sub: 'Отсечка 48–80 А (3–5×In)',
+              sub: 'Гарант. отсечка ≥80 А (5×In)',
               state: mcbBTripsInstant
                 ? 'МГНОВЕННО (0,01 с)'
-                : mcbBTripsThermal
-                  ? 'ТЕПЛОВОЙ (минуты)'
-                  : 'НЕ СРАБОТАЕТ',
-              color: statusFill(mcbBTripsInstant, mcbBTripsThermal),
+                : step.ma >= 48000
+                  ? 'ВЕРОЯТНО (3–5×In)'
+                  : mcbBTripsThermal
+                    ? 'ТЕПЛОВОЙ (минуты)'
+                    : 'НЕ СРАБОТАЕТ',
+              color: statusFill(mcbBTripsInstant, step.ma >= 48000 || mcbBTripsThermal),
             },
             {
               x: 574,
               title: 'Автомат C16',
-              sub: 'Отсечка 80–160 А (5–10×In)',
+              sub: 'Гарант. отсечка ≥160 А (10×In)',
               state: mcbCTripsInstant
                 ? 'МГНОВЕННО (0,01 с)'
-                : mcbCTripsThermal
-                  ? 'ТЕПЛОВОЙ (минуты)'
-                  : 'НЕ СРАБОТАЕТ',
-              color: statusFill(mcbCTripsInstant, mcbCTripsThermal),
+                : step.ma >= 80000
+                  ? 'ВЕРОЯТНО (5–10×In)'
+                  : mcbCTripsThermal
+                    ? 'ТЕПЛОВОЙ (минуты)'
+                    : 'НЕ СРАБОТАЕТ',
+              color: statusFill(mcbCTripsInstant, step.ma >= 80000 || mcbCTripsThermal),
             },
           ].map((box) => (
             <g key={box.title} transform={`translate(${box.x}, 18)`}>
@@ -206,7 +224,7 @@ export function EarthingSystemDiagram() {
             <text x="79" y="122" textAnchor="middle" fontSize="11" fontWeight="700" fill="#1b65b8">PEN (совмещён)</text>
 
             {/* Lines to PEN split */}
-            <line x1="142" y1="92" x2="320" y2="92" stroke="#8d4b18" strokeWidth="3.5" />
+            <line x1="142" y1="92" x2="412" y2="92" stroke="#8d4b18" strokeWidth="3.5" />
             <line x1="142" y1="118" x2="225" y2="118" stroke="#1d8a4b" strokeWidth="4" strokeDasharray="8 4" />
             <text x="182" y="109" textAnchor="middle" fontSize="10" fontWeight="700" fill="#1d8a4b">PEN</text>
 
@@ -249,15 +267,15 @@ export function EarthingSystemDiagram() {
           <svg viewBox="0 0 820 265" role="img" aria-label="Схема заземления TT">
             <rect x="0" y="0" width="820" height="265" fill="transparent" />
             {/* Source */}
-            <rect x="16" y="24" width="136" height="118" rx="10" fill="#fff" stroke="#1e2d3d" strokeWidth="2" />
-            <text x="84" y="50" textAnchor="middle" fontSize="12" fontWeight="800" fill="#1e2d3d">ВЛ (старая / голая)</text>
-            <text x="84" y="72" textAnchor="middle" fontSize="10.5" fill="#52606d">Нет уверенности в PEN</text>
-            <text x="84" y="96" textAnchor="middle" fontSize="11" fontWeight="700" fill="#8d4b18">L1, L2, L3</text>
-            <text x="84" y="122" textAnchor="middle" fontSize="11" fontWeight="700" fill="#1b65b8">N (НЕ соединять с PE!)</text>
+            <rect x="16" y="24" width="144" height="118" rx="10" fill="#fff" stroke="#1e2d3d" strokeWidth="2" />
+            <text x="88" y="50" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#1e2d3d">ВЛ (старая / голая)</text>
+            <text x="88" y="72" textAnchor="middle" fontSize="10" fill="#52606d">Нет уверенности в PEN</text>
+            <text x="88" y="96" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#8d4b18">L1, L2, L3</text>
+            <text x="88" y="118" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#1b65b8">N (НЕ связ. с PE!)</text>
 
             {/* Lines */}
-            <line x1="152" y1="92" x2="232" y2="92" stroke="#8d4b18" strokeWidth="3.5" />
-            <line x1="152" y1="118" x2="232" y2="118" stroke="#1b65b8" strokeWidth="3.5" />
+            <line x1="160" y1="92" x2="232" y2="92" stroke="#8d4b18" strokeWidth="3.5" />
+            <line x1="160" y1="118" x2="232" y2="118" stroke="#1b65b8" strokeWidth="3.5" />
 
             {/* 4P Load switch */}
             <rect x="232" y="64" width="120" height="74" rx="9" fill="#fff7ed" stroke="#c66b2b" strokeWidth="2.5" />
@@ -273,7 +291,7 @@ export function EarthingSystemDiagram() {
             <text x="510" y="82" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#991b1b">2-ступенчатое УЗО</text>
             <text x="510" y="102" textAnchor="middle" fontSize="10" fill="#991b1b">1) Вводное 100/300 мА (S)</text>
             <text x="510" y="120" textAnchor="middle" fontSize="10" fill="#991b1b">2) Групповые 30 / 10 мА</text>
-            <text x="510" y="135" textAnchor="middle" fontSize="9.5" fill="#7f1d1d">(В TT автомат на землю не выбьет!)</text>
+            <text x="510" y="135" textAnchor="middle" fontSize="9.2" fill="#7f1d1d">(В TT автомат на землю не выбьет!)</text>
 
             <line x1="604" y1="92" x2="670" y2="92" stroke="#8d4b18" strokeWidth="3" />
             <line x1="604" y1="118" x2="670" y2="118" stroke="#1b65b8" strokeWidth="3" />
@@ -293,12 +311,12 @@ export function EarthingSystemDiagram() {
             <text x="736" y="253" textAnchor="middle" fontSize="10" fontWeight="700" fill="#166534">Собственный контур у дома</text>
 
             {/* Prohibition callout */}
-            <rect x="232" y="176" width="372" height="44" rx="8" fill="#fef3c7" stroke="#d97706" strokeWidth="1.8" />
-            <text x="418" y="196" textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#92400e">
+            <rect x="200" y="176" width="430" height="44" rx="8" fill="#fef3c7" stroke="#d97706" strokeWidth="1.8" />
+            <text x="415" y="196" textAnchor="middle" fontSize="10.2" fontWeight="800" fill="#92400e">
               ВАЖНО: при TT шину N и шину PE НЕ объединяют нигде в доме!
             </text>
-            <text x="418" y="211" textAnchor="middle" fontSize="9.5" fill="#92400e">
-              Контур заземления дома не должен быть электрически связан с заземлением столба.
+            <text x="415" y="211" textAnchor="middle" fontSize="9.3" fill="#92400e">
+              Контур дома не связан с землёй опоры ВЛ.
             </text>
           </svg>
         )}

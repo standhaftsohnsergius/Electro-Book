@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import {
   BookOpen,
   Calculator,
@@ -12,6 +12,39 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AppTab } from './types/electrical';
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ChunkErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="card" style={{ textAlign: 'center', padding: '40px 20px' }}>
+          <h2 style={{ fontSize: '1.15rem', marginBottom: 8 }}>Не удалось загрузить раздел</h2>
+          <p style={{ color: 'var(--ink-secondary)', marginBottom: 16, fontSize: '0.9rem' }}>
+            Возможно, приложение обновилось или пропало соединение при загрузке модуля.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            Обновить страницу
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const KnowledgeBase = lazy(() =>
   import('./components/KnowledgeBase').then((m) => ({ default: m.KnowledgeBase })),
@@ -86,7 +119,7 @@ export function App() {
   const switchTab = (next: AppTab) => {
     setTab(next);
     if (window.location.hash.split('?')[0] !== `#${next}`) {
-      window.history.replaceState(null, '', `#${next}`);
+      window.history.pushState(null, '', `#${next}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -100,8 +133,8 @@ export function App() {
               <Zap size={22} color="#E07A33" strokeWidth={2.4} />
             </span>
             <span>
-              <div className="brand-title">Electro-Book</div>
-              <div className="brand-sub">Справочник электрика и конструктор щитов</div>
+              <span className="brand-title">Electro-Book</span>
+              <span className="brand-sub">Справочник электрика и конструктор щитов</span>
             </span>
           </button>
 
@@ -109,6 +142,7 @@ export function App() {
             <button
               type="button"
               className={`nav-tab ${tab === 'guide' ? 'active' : ''}`}
+              aria-current={tab === 'guide' ? 'page' : undefined}
               onClick={() => switchTab('guide')}
             >
               <BookOpen size={15} />
@@ -117,6 +151,7 @@ export function App() {
             <button
               type="button"
               className={`nav-tab ${tab === 'builder' ? 'active' : ''}`}
+              aria-current={tab === 'builder' ? 'page' : undefined}
               onClick={() => switchTab('builder')}
             >
               <Cpu size={15} />
@@ -125,6 +160,7 @@ export function App() {
             <button
               type="button"
               className={`nav-tab ${tab === 'calculators' ? 'active' : ''}`}
+              aria-current={tab === 'calculators' ? 'page' : undefined}
               onClick={() => switchTab('calculators')}
             >
               <Calculator size={15} />
@@ -133,6 +169,7 @@ export function App() {
             <button
               type="button"
               className={`nav-tab ${tab === 'smarthome' ? 'active' : ''}`}
+              aria-current={tab === 'smarthome' ? 'page' : undefined}
               onClick={() => switchTab('smarthome')}
             >
               <Home size={15} />
@@ -141,6 +178,7 @@ export function App() {
             <button
               type="button"
               className={`nav-tab ${tab === 'diagnostics' ? 'active' : ''}`}
+              aria-current={tab === 'diagnostics' ? 'page' : undefined}
               onClick={() => switchTab('diagnostics')}
             >
               <Stethoscope size={15} />
@@ -167,24 +205,26 @@ export function App() {
       </header>
 
       <main className="main-container">
-        <Suspense
-          fallback={
-            <div className="card" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--ink-muted)' }}>
-              Загрузка раздела...
-            </div>
-          }
-        >
-          {tab === 'guide' && (
-            <KnowledgeBase
-              onOpenBuilder={() => switchTab('builder')}
-              onOpenCalculators={() => switchTab('calculators')}
-            />
-          )}
-          {tab === 'builder' && <ShieldBuilder />}
-          {tab === 'calculators' && <Calculators />}
-          {tab === 'smarthome' && <SmartHomeSection />}
-          {tab === 'diagnostics' && <DiagnosticsSection />}
-        </Suspense>
+        <ChunkErrorBoundary>
+          <Suspense
+            fallback={
+              <div className="card" style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--ink-muted)' }}>
+                Загрузка раздела...
+              </div>
+            }
+          >
+            {tab === 'guide' && (
+              <KnowledgeBase
+                onOpenBuilder={() => switchTab('builder')}
+                onOpenCalculators={() => switchTab('calculators')}
+              />
+            )}
+            {tab === 'builder' && <ShieldBuilder />}
+            {tab === 'calculators' && <Calculators />}
+            {tab === 'smarthome' && <SmartHomeSection />}
+            {tab === 'diagnostics' && <DiagnosticsSection />}
+          </Suspense>
+        </ChunkErrorBoundary>
       </main>
 
       <footer className="site-footer no-print">

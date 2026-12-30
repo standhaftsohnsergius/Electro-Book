@@ -137,31 +137,62 @@ function ScenarioSvg({ scenarioId }: { scenarioId: EarthingScenarioId }) {
 
   if (scenarioId === 'house-tt') {
     return (
-      <svg viewBox="0 0 820 190" role="img" aria-label="Схема TT для частного дома и дачи">
-        <rect x="16" y="28" width="175" height="96" rx="9" fill="#fff7ed" stroke="#c2410c" strokeWidth="2" />
-        <text x="103" y="54" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#9a3412">Старая / голая ВЛ</text>
-        <text x="103" y="74" textAnchor="middle" fontSize="10" fill="#7c2d12">L1, L2, L3 + рабочий N</text>
-        <text x="103" y="96" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#9a3412">С нулём линии PE НЕ</text>
-        <text x="103" y="111" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#9a3412">соединять нигде!</text>
+      <svg viewBox="0 0 820 205" role="img" aria-label="Схема TT для частного дома и дачи">
+        <rect x="16" y="26" width="166" height="96" rx="9" fill="#fff7ed" stroke="#c2410c" strokeWidth="2" />
+        <text x="99" y="52" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#9a3412">Старая / голая ВЛ</text>
+        <text x="99" y="72" textAnchor="middle" fontSize="10" fill="#7c2d12">L1, L2, L3 + рабочий N</text>
+        <text x="99" y="94" textAnchor="middle" fontSize="9.6" fontWeight="700" fill="#9a3412">С нулём линии PE НЕ</text>
+        <text x="99" y="109" textAnchor="middle" fontSize="9.6" fontWeight="700" fill="#9a3412">соединять нигде!</text>
 
-        <line x1="191" y1="76" x2="256" y2="76" stroke="#1e2d3d" strokeWidth="3" />
-        <rect x="256" y="28" width="230" height="96" rx="9" fill="#fef2f2" stroke="#b91c1c" strokeWidth="2" />
-        <text x="371" y="54" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#991b1b">Ввод TT в доме</text>
-        <text x="371" y="74" textAnchor="middle" fontSize="10" fontWeight="700" fill="#1e2d3d">1. Рубильник 4P (рвёт N!)</text>
-        <text x="371" y="92" textAnchor="middle" fontSize="10" fontWeight="700" fill="#991b1b">2. УЗО 100/300 мА S (1 ступень)</text>
-        <text x="371" y="110" textAnchor="middle" fontSize="10" fontWeight="700" fill="#991b1b">3. УЗО 30/10 мА A (2 ступень)</text>
+        {/* Phase + N lines from pole to house input */}
+        <line x1="182" y1="62" x2="238" y2="62" stroke="#8d4b18" strokeWidth="3" />
+        <line x1="182" y1="88" x2="238" y2="88" stroke="#1b65b8" strokeWidth="3" />
 
-        <line x1="486" y1="76" x2="554" y2="76" stroke="#1e2d3d" strokeWidth="3" />
-        <rect x="554" y="28" width="246" height="96" rx="9" fill="#ecfdf5" stroke="#15803d" strokeWidth="2" />
-        <text x="677" y="54" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#166534">Своя изолированная PE</text>
-        <text x="677" y="74" textAnchor="middle" fontSize="10" fill="#166534">Отдельный контур у дома</text>
-        <text x="677" y="92" textAnchor="middle" fontSize="9.8" fill="#166534">Глубинный штырь 6–15 м или</text>
-        <text x="677" y="108" textAnchor="middle" fontSize="9.8" fill="#166534">треугольник 3×3 м (сварка)</text>
+        <rect x="238" y="26" width="222" height="96" rx="9" fill="#fef2f2" stroke="#b91c1c" strokeWidth="2" />
+        <text x="349" y="50" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#991b1b">Ввод TT в щит дома</text>
+        <text x="349" y="70" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#1e2d3d">1. Рубильник 4P (рвёт N!)</text>
+        <text x="349" y="88" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#991b1b">2. УЗО 100/300 мА S (1 ступень)</text>
+        <text x="349" y="106" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#991b1b">3. УЗО 30/10 мА A (2 ступень)</text>
 
-        <line x1="677" y1="124" x2="677" y2="156" stroke="#15803d" strokeWidth="3" />
-        <line x1="652" y1="156" x2="702" y2="156" stroke="#15803d" strokeWidth="3" />
-        <line x1="660" y1="164" x2="694" y2="164" stroke="#15803d" strokeWidth="2.5" />
-        <line x1="668" y1="172" x2="686" y2="172" stroke="#15803d" strokeWidth="2" />
+        {/* Phase + N lines from input RCD to house shield loads */}
+        <line x1="460" y1="62" x2="516" y2="62" stroke="#8d4b18" strokeWidth="3" />
+        <line x1="460" y1="88" x2="516" y2="88" stroke="#1b65b8" strokeWidth="3" />
+
+        {/* House shield box (N isolated from PE) */}
+        <rect x="516" y="22" width="144" height="106" rx="9" fill="#ffffff" stroke="#1e2d3d" strokeWidth="2" />
+        <text x="588" y="46" textAnchor="middle" fontSize="11" fontWeight="800" fill="#1e2d3d">Щит дома</text>
+        <text x="588" y="66" textAnchor="middle" fontSize="9.6" fill="#8d4b18">L → автоматы</text>
+        <text x="588" y="85" textAnchor="middle" fontSize="9.6" fill="#1b65b8">N → шины УЗО</text>
+        <text x="588" y="106" textAnchor="middle" fontSize="9.6" fontWeight="700" fill="#dc2626">N ≠ PE (изолированы!)</text>
+
+        {/* Separate isolation badge between house shield N and local PE */}
+        <rect x="668" y="54" width="24" height="40" rx="5" fill="#fef2f2" stroke="#dc2626" strokeWidth="1.5" />
+        <text x="680" y="72" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#dc2626">✕</text>
+        <text x="680" y="86" textAnchor="middle" fontSize="7" fontWeight="700" fill="#991b1b">N/PE</text>
+
+        {/* Independent local PE contour box */}
+        <rect x="700" y="26" width="106" height="96" rx="9" fill="#ecfdf5" stroke="#15803d" strokeWidth="2" />
+        <text x="753" y="48" textAnchor="middle" fontSize="10.2" fontWeight="800" fill="#166534">Своя PE</text>
+        <text x="753" y="66" textAnchor="middle" fontSize="8.8" fill="#166534">Шина PE и СУП</text>
+        <text x="753" y="82" textAnchor="middle" fontSize="8.8" fill="#166534">→ корпуса</text>
+        <text x="753" y="98" textAnchor="middle" fontSize="8.8" fill="#166534">приборов</text>
+        <text x="753" y="113" textAnchor="middle" fontSize="8.4" fontWeight="700" fill="#166534">Rз ≤ 166 Ом*</text>
+
+        {/* Local ground rod straight down from independent PE box */}
+        <line x1="753" y1="122" x2="753" y2="156" stroke="#15803d" strokeWidth="3" />
+        <line x1="728" y1="156" x2="778" y2="156" stroke="#15803d" strokeWidth="3" />
+        <line x1="736" y1="164" x2="770" y2="164" stroke="#15803d" strokeWidth="2.5" />
+        <line x1="744" y1="172" x2="762" y2="172" stroke="#15803d" strokeWidth="2" />
+        <text x="753" y="189" textAnchor="middle" fontSize="8.8" fontWeight="700" fill="#166534">Свой контур у дома</text>
+
+        {/* Legend pill explaining * */}
+        <rect x="16" y="146" width="644" height="44" rx="8" fill="#fef3c7" stroke="#d97706" strokeWidth="1.5" />
+        <text x="338" y="164" textAnchor="middle" fontSize="9.8" fontWeight="700" fill="#92400e">
+          В схеме TT ток замыкания на корпус течёт через землю и обязан отключиться УЗО (автомат не выбьет!).
+        </text>
+        <text x="338" y="180" textAnchor="middle" fontSize="9.1" fill="#92400e">
+          *Для УЗО 300 мА: Rз ≤ 50 В / 0,3 А = 166 Ом (для 30 мА — ≤ 1666 Ом); на практике стремятся к ≤ 30 Ом.
+        </text>
       </svg>
     );
   }

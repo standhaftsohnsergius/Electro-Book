@@ -11,7 +11,7 @@ export const AL_VS_CU_TABLE: AlVsCuRow[] = [
   { sectionAl: '4,0 мм² Al (старая)', maxAmpConcealed: '21 А', maxBreaker: 'B16', equivalentCu: '2,5 мм² Cu', note: 'Обязательна протяжка контактов и защита от перегрузки.' },
   { sectionAl: '6,0 мм² Al', maxAmpConcealed: '26 А', maxBreaker: 'B20', equivalentCu: '4,0 мм² Cu', note: 'Редко применяется в современных домах.' },
   { sectionAl: '10,0 мм² Al', maxAmpConcealed: '38 А', maxBreaker: 'C32', equivalentCu: '6,0 мм² Cu', note: 'Мин. сечение PEN-проводника — ≥16 мм² Al (ГОСТ Р 50571.5.54-2024 п. 543.4.1 / ПУЭ 1.7.131).' },
-  { sectionAl: '16,0 мм² Al (СИП-4 / АВБШв)', maxAmpConcealed: '55 А (скр.) / 65 А (откр.)', maxBreaker: 'C25–C50', equivalentCu: '10,0 мм² Cu', note: 'Стандарт для ввода 15 кВт по воздуху (СИП-4, на воздухе до ~100 А) и в земле (АВБШв).' },
+  { sectionAl: '16,0 мм² Al (СИП-4 / АВБШв)', maxAmpConcealed: '45–46 А (3Ф скр.) / 55–65 А (откр.)', maxBreaker: 'C25–C40 (СИП: до C50–C63)', equivalentCu: '10,0 мм² Cu', note: 'Стандарт для ввода 15 кВт по воздуху (СИП-4, на воздухе до ~100 А) и в земле (АВБШв).' },
 ];
 
 export interface GlossaryItem {

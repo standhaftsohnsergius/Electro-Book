@@ -575,4 +575,81 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('performs Undo and Redo in one click each, isolates Trainer mode from localStorage, and escapes SLD cleanly', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // 1. Toggle wiring ON and auto-wire (creates 1 undoable change)
+    const wiringToggle = el.querySelector('[data-testid="toggle-rail-wiring"]') as HTMLButtonElement;
+    act(() => {
+      wiringToggle.click();
+    });
+    const autoBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
+      b.textContent?.includes('Авторазводка по схеме'),
+    ) as HTMLButtonElement;
+    act(() => {
+      autoBtn.click();
+    });
+    expect(el.textContent).toContain('КЗ и ошибок нет ✓');
+    const savedBeforeTrainer = localStorage.getItem('electro-book:active-shield:v1');
+
+    // 2. Single-click Undo removes the auto-wiring; single-click Redo restores it
+    const undoBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.getAttribute('aria-label')?.toLowerCase().includes('отменить') || b.getAttribute('title')?.toLowerCase().includes('отменить'),
+    ) as HTMLButtonElement | undefined;
+    const redoBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.getAttribute('aria-label')?.toLowerCase().includes('повторить') || b.getAttribute('title')?.toLowerCase().includes('повторить'),
+    ) as HTMLButtonElement | undefined;
+    expect(undoBtn).toBeDefined();
+    expect(redoBtn).toBeDefined();
+
+    act(() => {
+      undoBtn!.click();
+    });
+    expect(el.textContent).toContain('Соединений: 0');
+
+    act(() => {
+      redoBtn!.click();
+    });
+    expect(el.textContent).toContain('КЗ и ошибок нет ✓');
+
+    // 3. Trainer mode disables auto-wire and does NOT overwrite active shield in localStorage
+    const trainerBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
+      b.textContent?.includes('Тренажёр'),
+    ) as HTMLButtonElement;
+    act(() => {
+      trainerBtn.click();
+    });
+    const trainerAutoBtn = Array.from(el.querySelectorAll('.wiring-drawer-card button')).find((b) =>
+      b.textContent?.includes('Авторазводка по схеме'),
+    ) as HTMLButtonElement;
+    expect(trainerAutoBtn.disabled).toBe(true);
+    expect(localStorage.getItem('electro-book:active-shield:v1')).toBe(savedBeforeTrainer);
+
+    const exitBtn = Array.from(el.querySelectorAll('.challenge-bar button')).find((b) =>
+      b.textContent?.includes('Вернуться к моему щиту'),
+    ) as HTMLButtonElement;
+    act(() => {
+      exitBtn.click();
+    });
+
+    // 4. SingleLineDiagram must not contain double-escaped &quot; in rendered text
+    const sldBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Однолинейная схема'),
+    ) as HTMLButtonElement;
+    act(() => {
+      sldBtn.click();
+    });
+    const sldSvg = el.querySelector('svg.sld-svg');
+    expect(sldSvg).not.toBeNull();
+    expect(sldSvg!.textContent).not.toContain('&quot;');
+    expect(sldSvg!.textContent).not.toContain('&amp;');
+
+    // Zero nested buttons
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

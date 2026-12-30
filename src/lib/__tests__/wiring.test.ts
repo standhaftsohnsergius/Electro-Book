@@ -33,7 +33,55 @@ describe('wiringEngine auto-wiring', () => {
         res.errorCount,
         `Preset ${preset.id} had wiring errors: ${errors.map((e) => `${e.id}: ${e.title}`).join('; ')}`,
       ).toBe(0);
+      const warns = res.findings.filter((f) => f.severity === 'warning');
+      expect(
+        res.warningCount,
+        `Preset ${preset.id} had wiring warnings: ${warns.map((w) => `${w.id}: ${w.title}`).join('; ')}`,
+      ).toBe(0);
     }
+  });
+
+  it('never marks load_switch as tripped_short and detects reverse RCD zone mismatch', () => {
+    const shorted: ShieldConfig = {
+      id: 'sw-short',
+      name: 'SW short',
+      description: '',
+      phases: 1,
+      earthing: 'TN-C-S',
+      incomerRating: 40,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 63, enabled: true },
+        { id: 'rcd1', kind: 'rcd', railIndex: 0, label: 'УЗО 1', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30, enabled: true },
+        { id: 'mcb2p', kind: 'mcb', railIndex: 0, label: '2P', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 16, curve: 'B', parentRcdId: 'rcd1', enabled: true },
+      ],
+      wires: [
+        { id: 'w1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: 'sw', terminalId: 'L1_in' }, conductor: 'L1', sectionMm2: 10 },
+        { id: 'w2', from: { nodeId: SYS_INCOMER, terminalId: 'N' }, to: { nodeId: 'sw', terminalId: 'N_in' }, conductor: 'N', sectionMm2: 10 },
+        { id: 'w3', from: { nodeId: 'sw', terminalId: 'L1_out' }, to: { nodeId: 'sw', terminalId: 'N_out' }, conductor: 'L1', sectionMm2: 10 },
+      ],
+    };
+    const sim = simulateLiveWiring(shorted);
+    expect(sim.moduleStates.get('sw')?.status).not.toBe('tripped_short');
+
+    const revZone: ShieldConfig = {
+      ...shorted,
+      id: 'rev-zone',
+      earthing: 'TT',
+      wires: [
+        { id: 'w1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: 'sw', terminalId: 'L1_in' }, conductor: 'L1', sectionMm2: 10 },
+        { id: 'w2', from: { nodeId: SYS_INCOMER, terminalId: 'N' }, to: { nodeId: 'sw', terminalId: 'N_in' }, conductor: 'N', sectionMm2: 10 },
+        { id: 'w3', from: { nodeId: 'sw', terminalId: 'L1_out' }, to: { nodeId: 'rcd1', terminalId: 'L_in' }, conductor: 'L1', sectionMm2: 10 },
+        { id: 'w4', from: { nodeId: 'sw', terminalId: 'N_out' }, to: { nodeId: 'rcd1', terminalId: 'N_in' }, conductor: 'N', sectionMm2: 10 },
+        // Reverse mismatch: phase from BEFORE rcd1, neutral from AFTER rcd1
+        { id: 'w5', from: { nodeId: 'sw', terminalId: 'L1_out' }, to: { nodeId: 'mcb2p', terminalId: 'L_in' }, conductor: 'L1', sectionMm2: 10 },
+        { id: 'w6', from: { nodeId: 'rcd1', terminalId: 'N_out' }, to: { nodeId: 'mcb2p', terminalId: 'N_in' }, conductor: 'N', sectionMm2: 10 },
+      ],
+    };
+    const val = validateWiring(revZone);
+    expect(val.findings.some((f) => f.id.startsWith('wire-rcd-zone-nmismatch-mcb2p'))).toBe(true);
   });
 });
 

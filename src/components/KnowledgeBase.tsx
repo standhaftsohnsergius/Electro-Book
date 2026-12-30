@@ -190,7 +190,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                       <span className="badge badge-ok mono">Утечки тока</span>
                     </div>
                     <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-                      Защищает <strong>человека</strong> от поражения током (ток неотпускания ≈50 мА, смертельный ≈80 мА).
+                      Защищает <strong>человека</strong> от поражения током (порог неотпускания ≈10–15 мА, фибрилляция ≈50–80 мА).
                       <strong> Не имеет защиты от КЗ и перегрузки</strong> — в цепи с УЗО обязательно должен стоять автомат!
                     </p>
                   </div>
@@ -343,7 +343,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                         paddingTop: 8,
                         borderTop: '1px dashed var(--border)',
                         fontSize: '0.79rem',
-                        color: 'var(--steel)',
+                        color: 'var(--ink-secondary)',
                       }}
                     >
                       <strong>Совет:</strong> {item.tip}
@@ -433,7 +433,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                   </li>
                   <li>
                     <strong>Короткие проводники и контур:</strong> длина подключений УЗИП к фазам и шине PE должна быть минимальной (суммарно ≤0,5 м),
-                    сечение к PE — не менее 6–10 мм² Cu, и обязателен качественный контур заземления.
+                    сечение к PE — не менее 16 мм² Cu (для класса I+II) или ≥ 6 мм² Cu (только класс II), и обязателен качественный контур заземления.
                   </li>
                   <li>
                     <strong>Контроль состояния:</strong> периодически проверяйте индикаторные окошки картриджей (зелёный — исправен, красный — заменить).
@@ -495,7 +495,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                     <strong>ГОСТ 22483-2021 (IEC 60228)</strong> нормируется электрическое сопротивление жилы при 20 °C (Ом/км),
                     а не строгий диаметр. Автомат подбирается по <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> и{' '}
                     <strong>ГОСТ IEC 60898-1-2020</strong> с учётом тока гарантированного срабатывания за 1 час{' '}
-                    <strong>I₂ = 1,45 × In</strong> (для АВ 16 А это 23,2 А — соответствует скрытой прокладке 2,5 мм² Cu) и лимита розеток 16 А (<strong>ГОСТ IEC 60884-1</strong>).
+                    <strong>I₂ ≤ 1,45 × Iz</strong> (у автоматов IEC 60898-1: <strong>I₂ = 1,45 × In</strong>, для АВ 16 А это 23,2 А — соответствует скрытой прокладке 2,5 мм² Cu) и лимита розеток 16 А (<strong>ГОСТ IEC 60884-1</strong>).
                   </div>
                 </div>
 
@@ -608,7 +608,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                     (ток 300–600 А) одновременно попадут в зону мгновенной отсечки и квартирный B16/C16, и уличный C25!
                     Обычной модулькой полную селективность по КЗ на 25 А получить <strong>невозможно</strong>. Решений два:
                     либо смириться с редким выходом к столбу при жёстком КЗ, либо ставить на ввод дорогой селективный автомат
-                    категории <strong>S</strong> (например, ABB S750DR), учитывая его стоимость и сохранность в уличном щите.
+                    категории применения <strong>B</strong> (например, ABB S750DR), учитывая его стоимость и сохранность в уличном щите.
                     А вот <strong>по перегрузке</strong> и <strong>по току утечки</strong> (селективное УЗО S 100/300 мА на столбе → 30 мА дома)
                     селективность работает идеально!
                   </div>

@@ -12,7 +12,7 @@ export const MANUFACTURER_RECS: ManufacturerRec[] = [
     tiers: [
       {
         tier: 'Премиум',
-        brands: 'ABB OT63F3 / OT63F4, ABB SD200, Hager SBN / SFT, Legrand DX3-IS',
+        brands: 'ABB OT63F3 / OT63F4, ABB SD200, Hager SBN, Legrand DX3-IS',
         note: 'Мощная контактная группа, допускают установку доп. полюса нейтрали (у OT) и чёткий разрыв под нагрузкой.',
       },
       {
@@ -125,7 +125,7 @@ export const MANUFACTURER_RECS: ManufacturerRec[] = [
       },
       {
         tier: 'Проверенный бюджет',
-        brands: 'IEK РН-д / РНТ-д KARAT (63 А, IVR21 / IVC21), Новатек-Электро РН-101 (до 16 А — только через контактор!), EKF MRVA-63A',
+        brands: 'IEK РН-д / РНТ-д KARAT (63 А, IVR21 / IVC21), Новатек-Электро РН-111М (до 16 А — только через контактор!), EKF MRVA-63A',
         note: 'Рабочие варианты при ограниченном бюджете; при токе нагрузки >32–40 А лучше коммутировать через внешний контактор.',
       },
     ],
@@ -192,7 +192,7 @@ export const MANUFACTURER_RECS: ManufacturerRec[] = [
     tiers: [
       {
         tier: 'Премиум',
-        brands: 'ABB ESB (20/24/40/63 — тихие AC/DC), Hager ESC / ERC, Finder 22 серия, ABB CR-P / CR-M',
+        brands: 'ABB ESB…N (20/24/40/63 — тихие AC/DC), Hager ESC…S, Finder 22 серия, ABB CR-P / CR-M',
         note: 'Бесшумная работа, не греются, высокий механический и коммутационный ресурс.',
       },
       {
@@ -223,7 +223,7 @@ export const MANUFACTURER_RECS: ManufacturerRec[] = [
       },
       {
         tier: 'Надёжный стандарт',
-        brands: 'Меандр РИО-1 / РИО-2 (импульсные), Novatek, Finder 26/27 серия, KinCony KC868 (ESPHome)',
+        brands: 'Меандр РИО-1 / РИО-2 (импульсные), Novatek, Finder 20 / 13 серия, KinCony KC868 (ESPHome)',
         note: 'Импульсные реле дают «железную» автономность без ПО; ESPHome/MQTT контроллеры гибки для DIY.',
       },
       {
@@ -352,7 +352,7 @@ export const MANUFACTURER_RECS: ManufacturerRec[] = [
       },
       {
         tier: 'Надёжный стандарт',
-        brands: 'IEK ВРТ-63 (I-0-II), EKF ТДМ/ВН-Р, Chint NH40SZ, Tomzn TOB1-63 (переключатель)',
+        brands: 'IEK ВРТ-63 (I-0-II), EKF PROxima ВН-63Р / ПП-63, Chint NH40SZ, Tomzn TOB1-63 (переключатель)',
         note: 'Компактные модульные I-0-II переключатели; для АВР с приводом — проверяйте наличие механической блокировки.',
       },
       {

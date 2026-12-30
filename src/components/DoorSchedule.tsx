@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Printer } from 'lucide-react';
-import { formatModuleCode } from '../lib/shieldEngine';
+import { formatModuleCode, getNeutralCrossSlots } from '../lib/shieldEngine';
 import type { DinModule, ShieldAnalysis, ShieldConfig } from '../types/electrical';
 
 interface DoorScheduleProps {
@@ -31,11 +31,20 @@ function inferRoomLabel(mod: DinModule): string {
   return '—';
 }
 
+function formatDoorCable(mod: DinModule, shield: ShieldConfig, isMeteringIncomer: boolean): string {
+  if (!mod.cableSection) return '—';
+  if (mod.supplyVoltage === 12 || mod.supplyVoltage === 24) return `2×${mod.cableSection} мм²`;
+  if (isMeteringIncomer && shield.earthing === 'TN-C-S' && mod.poles === 3) return `4×${mod.cableSection} мм²`;
+  return `${mod.poles >= 3 ? '5' : '3'}×${mod.cableSection} мм²`;
+}
+
 export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
   const [dateStr] = useState(() => new Date().toLocaleDateString('ru-RU'));
   const rcdMap = new Map(
     shield.modules.filter((m) => m.kind === 'rcd').map((r) => [r.id, r]),
   );
+  const neutralCrossSlots = getNeutralCrossSlots(shield);
+  const isMetering = (shield.purpose ?? (shield.id === 'preset-pole-3f-15kw' ? 'metering' : 'distribution')) === 'metering';
 
   const orderedModules = [...shield.modules].sort((a, b) => a.railIndex - b.railIndex);
 
@@ -80,7 +89,7 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
                 <th>Рейка</th>
                 <th>Аппарат</th>
                 <th>Фаза</th>
-                <th>Группа УЗО</th>
+                <th>Группа УЗО / Шина N</th>
                 <th>Кабель</th>
                 <th>Помещение</th>
                 <th>Линия / Потребитель</th>
@@ -90,6 +99,29 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
             <tbody>
               {orderedModules.map((mod, idx) => {
                 const parent = mod.parentRcdId ? rcdMap.get(mod.parentRcdId) : undefined;
+                const ownSlot = mod.kind === 'rcd' ? neutralCrossSlots.get(mod.id) : undefined;
+                const parentSlot = parent ? neutralCrossSlots.get(parent.id) : undefined;
+                const isMeteringIncomer =
+                  isMetering &&
+                  mod.kind === 'mcb' &&
+                  (mod.poles >= 3 || (shield.phases === 1 && mod.poles === 2 && mod.ratedCurrent >= shield.incomerRating));
+
+                let groupCell = '—';
+                if (parent) {
+                  groupCell = parentSlot ? `${parent.label} · N${parentSlot.slotIndex} (4×N)` : parent.label;
+                } else if (ownSlot) {
+                  groupCell = `Шина N${ownSlot.slotIndex} (4×N)`;
+                } else if (mod.kind === 'cross_module' && mod.crossMode === 'neutrals') {
+                  const mapped: string[] = [];
+                  for (const [rcdId, s] of neutralCrossSlots.entries()) {
+                    if (s.crossModId === mod.id) {
+                      const r = rcdMap.get(rcdId);
+                      mapped.push(`N${s.slotIndex}: ${r ? r.label.slice(0, 14) : 'УЗО'}`);
+                    }
+                  }
+                  groupCell = mapped.length > 0 ? mapped.join('; ') : 'Свободно';
+                }
+
                 const tags: string[] = [];
                 if (mod.isWetZone) tags.push('Влажн.');
                 if (mod.isNonDisconnectable) tags.push('24/7');
@@ -97,6 +129,7 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
                 if (mod.supplyVoltage === 12 || mod.supplyVoltage === 24) tags.push(`${mod.supplyVoltage}V DC`);
                 if (mod.isLowVoltageOrSecurity) tags.push('ОПС');
                 if (mod.isAutomationSupply) tags.push('Авт.');
+                if (mod.kind === 'cross_module' && mod.crossMode === 'neutrals') tags.push('4×N');
 
                 return (
                   <tr key={mod.id}>
@@ -109,9 +142,9 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
                         {mod.phase}
                       </span>
                     </td>
-                    <td style={{ fontSize: '0.78rem' }}>{parent ? parent.label : '—'}</td>
+                    <td style={{ fontSize: '0.76rem' }}>{groupCell}</td>
                     <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                      {mod.cableSection ? `${mod.poles >= 3 ? '5' : '3'}×${mod.cableSection} мм²` : '—'}
+                      {formatDoorCable(mod, shield, isMeteringIncomer)}
                     </td>
                     <td style={{ fontSize: '0.8rem' }}>{inferRoomLabel(mod)}</td>
                     <td><strong>{mod.label}</strong></td>

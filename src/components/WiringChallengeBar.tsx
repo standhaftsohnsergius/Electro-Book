@@ -80,7 +80,7 @@ export function WiringChallengeBar({
               style={{ padding: '4px 10px', fontSize: '0.76rem' }}
             >
               {isDone ? <CheckCircle2 size={12} /> : null}
-              #{c.num} {c.title.split(' ').slice(0, 2).join(' ')}
+              #{c.num} {c.shortTitle}
             </button>
           );
         })}

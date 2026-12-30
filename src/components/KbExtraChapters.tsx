@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
   ExternalLink,
@@ -131,17 +132,23 @@ export function GlossaryChapter() {
         </div>
       </div>
 
-      <div className="grid-2">
-        {filtered.map((item) => (
-          <div key={item.term} className="anatomy-card" style={{ gap: 5 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <strong className="mono" style={{ fontSize: '0.92rem' }}>{item.term}</strong>
-              <span className="badge badge-neutral">{item.tag}</span>
+      {filtered.length === 0 ? (
+        <div className="callout info">
+          <div>По запросу «{termQuery}» ничего не найдено. Попробуйте другой термин или очистите поле поиска.</div>
+        </div>
+      ) : (
+        <div className="grid-2">
+          {filtered.map((item) => (
+            <div key={item.term} className="anatomy-card" style={{ gap: 5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong className="mono" style={{ fontSize: '0.92rem' }}>{item.term}</strong>
+                <span className="badge badge-neutral">{item.tag}</span>
+              </div>
+              <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>{item.def}</p>
             </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>{item.def}</p>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -305,7 +312,11 @@ export function QuizChapter() {
           </div>
           {selectedOpt !== null && (
             <div className={`callout ${selectedOpt === currentQ.correctIndex ? 'ok' : 'warn'}`}>
-              <CheckCircle2 size={18} className="callout-icon" />
+              {selectedOpt === currentQ.correctIndex ? (
+                <CheckCircle2 size={18} className="callout-icon" />
+              ) : (
+                <AlertCircle size={18} className="callout-icon" />
+              )}
               <div style={{ flex: 1 }}>
                 <strong>{selectedOpt === currentQ.correctIndex ? 'Верно!' : 'Неточно.'}</strong> {currentQ.explanation}
               </div>

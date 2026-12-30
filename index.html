@@ -12,6 +12,15 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <script>
+      try {
+        if (localStorage.getItem('electro-book:theme:v1') === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', '#0f1722');
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

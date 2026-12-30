@@ -61,6 +61,7 @@ import {
 } from '../lib/shieldEngine';
 import {
   decodeShieldFromShareParam,
+  decodeShieldParamAsync,
   loadActiveShield,
   loadSavedShields,
   saveActiveShield,
@@ -115,6 +116,24 @@ const CONDUCTOR_OPTIONS: WireConductor[] = ['L1', 'L2', 'L3', 'N', 'PE', 'PEN', 
 const SECTION_OPTIONS = [1.5, 2.5, 4, 6, 10, 16];
 
 const MAX_HISTORY = 40;
+const SOLVED_CHALLENGES_KEY = 'electro-book:solved-challenges:v1';
+
+interface ShieldHistoryState {
+  present: ShieldConfig;
+  past: ShieldConfig[];
+  future: ShieldConfig[];
+}
+
+function loadSolvedChallenges(): string[] {
+  try {
+    const raw = localStorage.getItem(SOLVED_CHALLENGES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function cloneShield(shield: ShieldConfig): ShieldConfig {
   return JSON.parse(JSON.stringify(shield)) as ShieldConfig;
@@ -149,24 +168,39 @@ function extractShareParamFromHash(): string | null {
   return params.get('s');
 }
 
-function getInitialShield(): { shield: ShieldConfig; notice: string | null } {
+function clearShareParamFromHash(): void {
+  if (window.location.hash.includes('?')) {
+    const baseHash = window.location.hash.split('?')[0] || '#builder';
+    window.history.replaceState(null, '', baseHash);
+  }
+}
+
+function getInitialShield(): { shield: ShieldConfig; notice: string | null; pendingAsyncShare: string | null } {
   const shareParam = extractShareParamFromHash();
   if (shareParam) {
+    if (shareParam.trim().startsWith('z.')) {
+      return { shield: loadActiveShield(), notice: 'Загрузка сжатого проекта по ссылке…', pendingAsyncShare: shareParam };
+    }
     const decoded = decodeShieldFromShareParam(shareParam);
     if (decoded.ok) {
-      return { shield: decoded.shield, notice: `Загружен щит по ссылке: ${decoded.shield.name}` };
+      return { shield: decoded.shield, notice: `Загружен щит по ссылке: ${decoded.shield.name}`, pendingAsyncShare: null };
     }
-    return { shield: loadActiveShield(), notice: decoded.error };
+    return { shield: loadActiveShield(), notice: decoded.error, pendingAsyncShare: null };
   }
-  return { shield: loadActiveShield(), notice: null };
+  return { shield: loadActiveShield(), notice: null, pendingAsyncShare: null };
 }
 
 export function ShieldBuilder() {
   const [savedShields, setSavedShields] = useState<ShieldConfig[]>(() => loadSavedShields());
   const [initialData] = useState(getInitialShield);
-  const [shield, setShieldState] = useState<ShieldConfig>(initialData.shield);
-  const [past, setPast] = useState<ShieldConfig[]>([]);
-  const [future, setFuture] = useState<ShieldConfig[]>([]);
+  const [history, setHistory] = useState<ShieldHistoryState>(() => ({
+    present: initialData.shield,
+    past: [],
+    future: [],
+  }));
+  const shield = history.present;
+  const past = history.past;
+  const future = history.future;
 
   const [selectedId, setSelectedId] = useState<string | null>(() => initialData.shield.modules[0]?.id ?? null);
   const [activeView, setActiveView] = useState<BuilderView>('rails');
@@ -199,8 +233,8 @@ export function ShieldBuilder() {
   const [simOvervoltageL1, setSimOvervoltageL1] = useState(false);
   const [simLeakModuleId, setSimLeakModuleId] = useState<string | null>(null);
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
-  const [stashedUserShield, setStashedUserShield] = useState<ShieldConfig | null>(null);
-  const [solvedChallengeIds, setSolvedChallengeIds] = useState<string[]>([]);
+  const [stashedUserHistory, setStashedUserHistory] = useState<ShieldHistoryState | null>(null);
+  const [solvedChallengeIds, setSolvedChallengeIds] = useState<string[]>(() => loadSolvedChallenges());
 
   // BOM pricing state
   const [priceTier, setPriceTier] = useState<PriceTier>('standard');
@@ -240,6 +274,14 @@ export function ShieldBuilder() {
     }
   }, [showLegend]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SOLVED_CHALLENGES_KEY, JSON.stringify(solvedChallengeIds));
+    } catch {
+      // ignore
+    }
+  }, [solvedChallengeIds]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const railStageRef = useRef<HTMLDivElement | null>(null);
@@ -252,36 +294,42 @@ export function ShieldBuilder() {
   }, []);
 
   const commitShield = useCallback((updater: (prev: ShieldConfig) => ShieldConfig) => {
-    setShieldState((prev) => {
-      const next = updater(prev);
-      if (next === prev) return prev;
-      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prev]);
-      setFuture([]);
-      return next;
+    setHistory((h) => {
+      const next = updater(h.present);
+      if (next === h.present) return h;
+      return {
+        present: next,
+        past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+        future: [],
+      };
     });
   }, []);
 
+  const setShieldPresent = useCallback((next: ShieldConfig) => {
+    setHistory((h) => ({ ...h, present: next }));
+  }, []);
+
   const undo = useCallback(() => {
-    setPast((p) => {
-      if (p.length === 0) return p;
-      const previous = p[p.length - 1];
-      setShieldState((curr) => {
-        setFuture((f) => [curr, ...f.slice(0, MAX_HISTORY - 1)]);
-        return previous;
-      });
-      return p.slice(0, -1);
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      return {
+        present: previous,
+        past: h.past.slice(0, -1),
+        future: [h.present, ...h.future.slice(0, MAX_HISTORY - 1)],
+      };
     });
   }, []);
 
   const redo = useCallback(() => {
-    setFuture((f) => {
-      if (f.length === 0) return f;
-      const next = f[0];
-      setShieldState((curr) => {
-        setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), curr]);
-        return next;
-      });
-      return f.slice(1);
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      return {
+        present: next,
+        past: [...h.past.slice(-(MAX_HISTORY - 1)), h.present],
+        future: h.future.slice(1),
+      };
     });
   }, []);
 
@@ -309,28 +357,56 @@ export function ShieldBuilder() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
 
+  // Decode initial async compressed ?s= share link & strip ?s= so reload never overwrites user edits
+  useEffect(() => {
+    const asyncParam = initialData.pendingAsyncShare;
+    if (asyncParam) {
+      let cancelled = false;
+      decodeShieldParamAsync(asyncParam).then((res) => {
+        if (cancelled) return;
+        if (res.ok) {
+          setHistory({ present: res.shield, past: [], future: [] });
+          setSelectedId(res.shield.modules[0]?.id ?? null);
+          showToast(`Загружен щит по ссылке: ${res.shield.name}`);
+        } else {
+          showToast(res.error);
+        }
+        clearShareParamFromHash();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (extractShareParamFromHash()) {
+      clearShareParamFromHash();
+    }
+  }, [initialData.pendingAsyncShare, showToast]);
+
   // Listen for hash changes carrying ?s= shared shield
   useEffect(() => {
     const onHash = () => {
       const s = extractShareParamFromHash();
       if (!s) return;
-      const res = decodeShieldFromShareParam(s);
-      if (res.ok) {
-        commitShield(() => res.shield);
-        setSelectedId(res.shield.modules[0]?.id ?? null);
-        showToast(`Загружен щит по ссылке: ${res.shield.name}`);
-      } else {
-        showToast(res.error);
-      }
+      decodeShieldParamAsync(s).then((res) => {
+        if (res.ok) {
+          commitShield(() => res.shield);
+          setSelectedId(res.shield.modules[0]?.id ?? null);
+          showToast(`Загружен щит по ссылке: ${res.shield.name}`);
+        } else {
+          showToast(res.error);
+        }
+        clearShareParamFromHash();
+      });
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [commitShield, showToast]);
 
-  // Persist versioned storage
+  // Persist versioned storage (NEVER overwrite user's saved shield while inside Trainer mode)
   useEffect(() => {
+    if (activeChallengeId) return;
     saveActiveShield(shield);
-  }, [shield]);
+  }, [shield, activeChallengeId]);
 
   useEffect(() => {
     saveSavedShields(savedShields);
@@ -351,10 +427,16 @@ export function ShieldBuilder() {
   const wiresList = useMemo(() => shield.wires ?? [], [shield.wires]);
   const showRailWires = railWiringOpen;
 
+  const activeErrorWireCount = useMemo(
+    () => new Set([...wiringAnalysis.errorWireIds, ...(simActive ? liveSim.faultWireIds : [])]).size,
+    [wiringAnalysis.errorWireIds, simActive, liveSim.faultWireIds],
+  );
+
   const visibleRailWires = useMemo(() => {
     return wiresList.filter((w) => {
       if (railLayer === 'errors') {
-        if (!wiringAnalysis.errorWireIds.has(w.id) && !liveSim.faultWireIds.has(w.id)) return false;
+        const isFault = simActive && liveSim.faultWireIds.has(w.id);
+        if (!wiringAnalysis.errorWireIds.has(w.id) && !isFault) return false;
       } else if (railLayer === 'PE') {
         if (w.conductor !== 'PE' && w.conductor !== 'PEN') return false;
       } else if (railLayer !== 'all') {
@@ -365,7 +447,7 @@ export function ShieldBuilder() {
       }
       return true;
     });
-  }, [wiresList, railLayer, wiringAnalysis.errorWireIds, liveSim.faultWireIds, onlySelectedMod, selectedId]);
+  }, [wiresList, railLayer, wiringAnalysis.errorWireIds, simActive, liveSim.faultWireIds, onlySelectedMod, selectedId]);
 
   const highlightWireIds = useMemo(
     () => new Set(highlightFinding?.wireIds ?? []),
@@ -571,6 +653,7 @@ export function ShieldBuilder() {
   };
 
   const handleAutoWire = () => {
+    if (activeChallengeId) return;
     commitShield((prev) => ({
       ...prev,
       wires: generateAutoWiring(prev),
@@ -687,10 +770,14 @@ export function ShieldBuilder() {
       setSolvedChallengeIds(effectiveSolvedIds);
     }
     if (!activeChallengeId) {
-      setStashedUserShield(cloneShield(shield));
+      setStashedUserHistory({
+        present: cloneShield(history.present),
+        past: history.past.map(cloneShield),
+        future: history.future.map(cloneShield),
+      });
     }
     const built = target.buildShield();
-    setShieldState(built);
+    setHistory({ present: built, past: [], future: [] });
     setActiveChallengeId(target.id);
     setSelectedId(target.focusNodeIds.find((id) => !id.startsWith('sys:')) ?? built.modules[0]?.id ?? null);
     setSelectedWireId(null);
@@ -707,11 +794,11 @@ export function ShieldBuilder() {
     if (activeChallenge && isCurrentChallengeSolved) {
       setSolvedChallengeIds(effectiveSolvedIds);
     }
-    if (stashedUserShield) {
-      setShieldState(stashedUserShield);
-      setSelectedId(stashedUserShield.modules[0]?.id ?? null);
+    if (stashedUserHistory) {
+      setHistory(stashedUserHistory);
+      setSelectedId(stashedUserHistory.present.modules[0]?.id ?? null);
     }
-    setStashedUserShield(null);
+    setStashedUserHistory(null);
     setActiveChallengeId(null);
     setSelectedWireId(null);
     setRailPendingFrom(null);
@@ -728,9 +815,23 @@ export function ShieldBuilder() {
         next.modules = prev.modules.map((m) => (m.railIndex > maxRail ? { ...m, railIndex: maxRail } : m));
       }
       if (key === 'phases' && value === 1) {
-        next.modules = prev.modules.map((m) =>
-          m.phase === 'L2' || m.phase === 'L3' || m.phase === '3P' ? { ...m, phase: 'L1', poles: Math.min(2, m.poles) as 1 | 2 } : m,
-        );
+        next.modules = prev.modules.map((m) => {
+          if (m.kind === 'cross_module' && m.crossMode === 'neutrals') return m;
+          if (m.phase === 'L2' || m.phase === 'L3' || m.phase === '3P' || m.poles >= 3) {
+            const newPoles = Math.min(2, m.poles) as 1 | 2;
+            const clampWidth = ['load_switch', 'ats', 'rcd', 'rcbo', 'mcb', 'spd', 'contactor'].includes(m.kind)
+              ? Math.min(2, m.modules)
+              : m.modules;
+            return {
+              ...m,
+              phase: 'L1',
+              poles: newPoles,
+              modules: clampWidth,
+              supplyVoltage: m.supplyVoltage === 400 ? 230 : m.supplyVoltage,
+            };
+          }
+          return m;
+        });
         return pruneInvalidWires(next);
       }
       if (key === 'earthing') {
@@ -772,7 +873,14 @@ export function ShieldBuilder() {
         }
       }
     }
-    commitShield((prev) => ({ ...prev, modules: [...prev.modules, newMod] }));
+    commitShield((prev) => {
+      const next: ShieldConfig = { ...prev, modules: [...prev.modules, newMod] };
+      if (newMod.kind === 'cross_module' && newMod.crossMode === 'neutrals' && prev.wires && prev.wires.length > 0) {
+        next.wires = generateAutoWiring(next);
+        return next;
+      }
+      return pruneInvalidWires(next);
+    });
     setSelectedId(id);
     showToast(`Добавлен: ${newMod.label}`);
   };
@@ -782,9 +890,9 @@ export function ShieldBuilder() {
     const copy: DinModule = { ...mod, id, label: `${mod.label} (копия)` };
     commitShield((prev) => {
       const idx = prev.modules.findIndex((m) => m.id === mod.id);
-      const next = [...prev.modules];
-      next.splice(idx + 1, 0, copy);
-      return { ...prev, modules: next };
+      const nextMods = [...prev.modules];
+      nextMods.splice(idx + 1, 0, copy);
+      return pruneInvalidWires({ ...prev, modules: nextMods });
     });
     setSelectedId(id);
   };
@@ -867,7 +975,7 @@ export function ShieldBuilder() {
       const exists = prev.some((s) => s.id === customId);
       return exists ? prev.map((s) => (s.id === customId ? toSave : s)) : [toSave, ...prev];
     });
-    setShieldState(toSave);
+    setShieldPresent(toSave);
     showToast(`Сохранено в «Мои щиты»: ${toSave.name}`);
   };
 
@@ -1329,7 +1437,13 @@ export function ShieldBuilder() {
             {showRailWires && (
               <div className="card wiring-drawer-card">
                 <div className="rail-tools-row">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={handleAutoWire}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={Boolean(activeChallengeId)}
+                    title={activeChallengeId ? 'В режиме тренажёра исправьте ошибку вручную' : undefined}
+                    onClick={handleAutoWire}
+                  >
                     <Sparkles size={14} />
                     Авторазводка по схеме
                   </button>
@@ -1376,7 +1490,7 @@ export function ShieldBuilder() {
                     ['L3', 'L3'],
                     ['N', 'N'],
                     ['PE', 'PE / PEN'],
-                    ['errors', `Ошибки (${wiringAnalysis.errorWireIds.size + liveSim.faultWireIds.size})`],
+                    ['errors', `Ошибки (${activeErrorWireCount})`],
                   ] as [RailLayerFilter, string][]).map(([k, lbl]) => (
                     <button
                       key={k}
@@ -1548,15 +1662,16 @@ export function ShieldBuilder() {
                         >
                           <button
                             type="button"
-                            className="busbar-select-btn"
+                            className="busbar-select-btn busbar-caption"
                             aria-label={`Выбрать ${incomerBus.label}`}
                             aria-pressed={isIncSel}
                             onClick={(e) => {
                               e.stopPropagation();
                               selectBus(SYS_INCOMER);
                             }}
-                          />
-                          <span className="busbar-caption">Ввод</span>
+                          >
+                            Ввод
+                          </button>
                           <div className="busbar-screw-group">
                             {incomerBus.terminals.map((t) => {
                               const tKey = `${SYS_INCOMER}::${t.id}`;
@@ -1598,19 +1713,18 @@ export function ShieldBuilder() {
                     >
                       <button
                         type="button"
-                        className="busbar-select-btn"
+                        className="busbar-select-btn busbar-caption"
                         aria-label="Выбрать шину PE (ГЗШ)"
                         aria-pressed={selectedId === SYS_PE}
                         onClick={(e) => {
                           e.stopPropagation();
                           selectBus(SYS_PE);
                         }}
-                      />
-                      <span className="busbar-caption">
+                      >
                         {showRailWires
                           ? `Шина PE · ${shield.earthing}`
                           : `Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
-                      </span>
+                      </button>
                       {showRailWires ? (
                         <button
                           type="button"
@@ -1660,7 +1774,7 @@ export function ShieldBuilder() {
                           return (
                             <div
                               key={bus.id}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}
                             >
                               {bIdx === 1 && (
                                 <span
@@ -1684,7 +1798,7 @@ export function ShieldBuilder() {
                               >
                                 <button
                                   type="button"
-                                  className="busbar-select-btn"
+                                  className="busbar-select-btn busbar-n-code"
                                   aria-label={
                                     bus.kind === 'n_main'
                                       ? 'Выбрать главную шину N0 (до УЗО)'
@@ -1695,8 +1809,9 @@ export function ShieldBuilder() {
                                     e.stopPropagation();
                                     selectBus(bus.id);
                                   }}
-                                />
-                                <span className="busbar-n-code">{shortLabel}</span>
+                                >
+                                  {shortLabel}
+                                </button>
                                 {showRailWires && (
                                   <button
                                     type="button"
@@ -2197,7 +2312,7 @@ export function ShieldBuilder() {
                       className="wiring-color-dot"
                       style={{
                         background:
-                          wiringAnalysis.errorWireIds.has(selectedWire.id) || liveSim.faultWireIds.has(selectedWire.id)
+                          wiringAnalysis.errorWireIds.has(selectedWire.id) || (simActive && liveSim.faultWireIds.has(selectedWire.id))
                             ? '#dc2626'
                             : getConductorColor(selectedWire.conductor),
                       }}
@@ -2228,7 +2343,7 @@ export function ShieldBuilder() {
                   {getNodeDisplayLabel(shield, selectedWire.to.nodeId)}:{selectedWire.to.terminalId}
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                  {(wiringAnalysis.errorWireIds.has(selectedWire.id) || liveSim.faultWireIds.has(selectedWire.id)) && (
+                  {(wiringAnalysis.errorWireIds.has(selectedWire.id) || (simActive && liveSim.faultWireIds.has(selectedWire.id))) && (
                     <span className="badge badge-danger">Ошибка / КЗ</span>
                   )}
                   {simActive && liveSim.energizedWireIds.has(selectedWire.id) && (
@@ -2510,11 +2625,14 @@ export function ShieldBuilder() {
                                   ? {
                                       ...m,
                                       crossMode: mode,
-                                      phase: (mode === 'neutrals' ? 'N' : '3P') as PhaseKind,
+                                      phase: (mode === 'neutrals' ? 'N' : prev.phases === 3 ? '3P' : 'L1') as PhaseKind,
+                                      poles: (mode === 'neutrals' ? 4 : prev.phases === 3 ? 4 : 2) as 1 | 2 | 3 | 4,
                                       label: isDefaultLabel
                                         ? mode === 'neutrals'
                                           ? `Кросс нулей 4×${holes}`
-                                          : `Кросс-модуль 4×${holes}`
+                                          : prev.phases === 3
+                                            ? `Кросс-модуль 4×${holes}`
+                                            : `Кросс-модуль 2×${holes}`
                                         : m.label,
                                     }
                                   : m,
@@ -2548,7 +2666,7 @@ export function ShieldBuilder() {
                               label: isDefaultLabel
                                 ? mode === 'neutrals'
                                   ? `Кросс нулей 4×${holes}`
-                                  : `Кросс-модуль 4×${holes}`
+                                  : `Кросс-модуль ${shield.phases === 3 ? 4 : 2}×${holes}`
                                 : selectedModule.label,
                             });
                           }}
@@ -2641,24 +2759,55 @@ export function ShieldBuilder() {
                       </select>
                     </div>
                   ) : (
-                    <div className="field">
-                      <label>Ширина (мод.)</label>
-                      <select
-                        className="select mono"
-                        value={selectedModule.modules}
-                        onChange={(e) => {
-                          const modules = Number(e.target.value);
-                          const poles = Math.min(4, Math.max(1, modules)) as 1 | 2 | 3 | 4;
-                          updateModule(selectedModule.id, { modules, poles });
-                        }}
-                      >
-                        {(selectedModule.kind === 'cross_module' ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6]).map((m) => (
-                          <option key={m} value={m}>
-                            {m} M ({m * 18} мм)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <>
+                      {['load_switch', 'ats', 'rcd', 'rcbo', 'contactor', 'spd', 'voltage_relay', 'priority_relay', 'meter'].includes(selectedModule.kind) && (
+                        <div className="field">
+                          <label htmlFor="mod-poles">Полюсов</label>
+                          <select
+                            id="mod-poles"
+                            className="select mono"
+                            value={selectedModule.poles}
+                            onChange={(e) => {
+                              const p = Number(e.target.value) as 1 | 2 | 3 | 4;
+                              updateModule(selectedModule.id, {
+                                poles: p,
+                                phase: p >= 3 ? '3P' : selectedModule.phase === '3P' ? 'L1' : selectedModule.phase,
+                              });
+                            }}
+                          >
+                            {['voltage_relay', 'priority_relay', 'meter'].includes(selectedModule.kind) && (
+                              <option value={1}>1P</option>
+                            )}
+                            <option value={2}>2P (1Ф+N)</option>
+                            {(shield.phases === 3 || selectedModule.poles >= 3) && (
+                              <>
+                                {['load_switch', 'ats', 'contactor', 'voltage_relay', 'priority_relay', 'meter', 'spd'].includes(selectedModule.kind) && (
+                                  <option value={3}>3P (3Ф)</option>
+                                )}
+                                <option value={4}>4P (3Ф+N)</option>
+                              </>
+                            )}
+                          </select>
+                        </div>
+                      )}
+                      <div className="field">
+                        <label>Ширина (мод.)</label>
+                        <select
+                          className="select mono"
+                          value={selectedModule.modules}
+                          onChange={(e) => {
+                            const modules = Number(e.target.value);
+                            updateModule(selectedModule.id, { modules });
+                          }}
+                        >
+                          {(selectedModule.kind === 'cross_module' ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6]).map((m) => (
+                            <option key={m} value={m}>
+                              {m} M ({m * 18} мм)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
                   )}
 
                   <div className="field">
@@ -2698,7 +2847,12 @@ export function ShieldBuilder() {
                           step="10"
                           className="input mono"
                           value={selectedModule.dcOutputWatts ?? 100}
-                          onChange={(e) => updateModule(selectedModule.id, { dcOutputWatts: Number(e.target.value) || 100 })}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            updateModule(selectedModule.id, {
+                              dcOutputWatts: Number.isFinite(v) && v >= 5 ? Math.min(2000, Math.round(v)) : 10,
+                            });
+                          }}
                         />
                       </div>
                     </>
@@ -2796,7 +2950,12 @@ export function ShieldBuilder() {
                           max="25"
                           className="input mono"
                           value={selectedModule.powerKw ?? 0}
-                          onChange={(e) => updateModule(selectedModule.id, { powerKw: Number(e.target.value) })}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            updateModule(selectedModule.id, {
+                              powerKw: Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 0,
+                            });
+                          }}
                         />
                       </div>
                       <div className="field">
@@ -2984,7 +3143,7 @@ export function ShieldBuilder() {
                     return (
                       <div className="wiring-list" style={{ marginTop: 8, maxHeight: 170 }}>
                         {modWires.map((w) => {
-                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || liveSim.faultWireIds.has(w.id);
+                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || (simActive && liveSim.faultWireIds.has(w.id));
                           const isSel = w.id === selectedWireId;
                           const otherEp = w.from.nodeId === selectedModule.id ? w.to : w.from;
                           const ownEp = w.from.nodeId === selectedModule.id ? w.from : w.to;
@@ -3132,7 +3291,13 @@ export function ShieldBuilder() {
                         </>
                       )}
                       {selectedBus.kind === 'n_main' && (
-                        <span>Изолированных шин N в щите: <strong>{neutralBuses.length} шт.</strong> (N0 + {Math.max(0, neutralBuses.length - 1)} под УЗО)</span>
+                        <span>
+                          Изолированных шин N в щите:{' '}
+                          <strong>{neutralBuses.length + neutralCrossSlots.size} шт.</strong>{' '}
+                          {neutralCrossSlots.size > 0
+                            ? `(N0 + ${Math.max(0, neutralBuses.length - 1)} на корпусе + ${neutralCrossSlots.size} в 4×N)`
+                            : `(N0 + ${Math.max(0, neutralBuses.length - 1)} под УЗО)`}
+                        </span>
                       )}
                       {selectedBus.kind === 'n_rcd' && parentRcd && (
                         <span>
@@ -3326,7 +3491,7 @@ export function ShieldBuilder() {
                     ) : (
                       <div className="wiring-list" style={{ marginTop: 8, maxHeight: 170 }}>
                         {busWires.map((w) => {
-                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || liveSim.faultWireIds.has(w.id);
+                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || (simActive && liveSim.faultWireIds.has(w.id));
                           const isSel = w.id === selectedWireId;
                           const otherEp = w.from.nodeId === selectedBus.id ? w.to : w.from;
                           const ownEp = w.from.nodeId === selectedBus.id ? w.from : w.to;

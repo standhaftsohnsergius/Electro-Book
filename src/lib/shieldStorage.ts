@@ -1,4 +1,5 @@
 import { SHIELD_PRESETS } from '../data/shieldPresets';
+import { getNodeTerminals } from './wiringEngine';
 import type {
   DinModule,
   EarthingSystem,
@@ -140,7 +141,8 @@ export function validateAndNormalizeShield(
       return { ok: false, error: `Модуль «${m.label}»: некорректный номинальный ток (${String(m.ratedCurrent)} А).` };
     }
 
-    const modId = seenIds.has(m.id) ? `${m.id}-${i}` : m.id.trim().slice(0, 60);
+    const cleanId = m.id.trim().slice(0, 60);
+    const modId = seenIds.has(cleanId) ? `${cleanId.slice(0, 52)}-${i}` : cleanId;
     seenIds.add(modId);
 
     const railIndex = isFiniteNum(m.railIndex)
@@ -238,51 +240,6 @@ export function validateAndNormalizeShield(
     }
   }
 
-  // Validate optional wires array
-  const validNodeIds = new Set<string>(['sys:incomer', 'sys:pe', 'sys:n-main']);
-  for (const idItem of seenIds) validNodeIds.add(idItem);
-  for (const mod of modules) {
-    if (mod.kind === 'rcd' && (mod.rcdLeakageMa ?? 30) < 100) {
-      validNodeIds.add(`sys:n-rcd:${mod.id}`);
-    }
-  }
-
-  const wires: ShieldWire[] = [];
-  const seenWireIds = new Set<string>();
-  if (Array.isArray(raw.wires)) {
-    for (let i = 0; i < raw.wires.length; i++) {
-      const rw = raw.wires[i];
-      if (!isRecord(rw)) continue;
-      const from = rw.from;
-      const to = rw.to;
-      if (!isRecord(from) || !isRecord(to)) continue;
-      if (typeof from.nodeId !== 'string' || typeof from.terminalId !== 'string') continue;
-      if (typeof to.nodeId !== 'string' || typeof to.terminalId !== 'string') continue;
-      if (!validNodeIds.has(from.nodeId) || !validNodeIds.has(to.nodeId)) continue;
-      if (from.nodeId === to.nodeId && from.terminalId === to.terminalId) continue;
-      if (typeof rw.conductor !== 'string' || !VALID_CONDUCTORS.has(rw.conductor as WireConductor)) continue;
-      if (!isFiniteNum(rw.sectionMm2) || rw.sectionMm2 < 0.5 || rw.sectionMm2 > 50) continue;
-
-      const rawId = typeof rw.id === 'string' && rw.id.trim() ? rw.id.trim().slice(0, 60) : `w-${i + 1}`;
-      const wireId = seenWireIds.has(rawId) ? `${rawId}-${i}` : rawId;
-      seenWireIds.add(wireId);
-
-      const style: WireStyle =
-        typeof rw.style === 'string' && VALID_WIRE_STYLES.has(rw.style as WireStyle)
-          ? (rw.style as WireStyle)
-          : 'wire';
-
-      wires.push({
-        id: wireId,
-        from: { nodeId: from.nodeId.trim().slice(0, 80), terminalId: from.terminalId.trim().slice(0, 32) },
-        to: { nodeId: to.nodeId.trim().slice(0, 80), terminalId: to.terminalId.trim().slice(0, 32) },
-        conductor: rw.conductor as WireConductor,
-        sectionMm2: Number(rw.sectionMm2),
-        style,
-      });
-    }
-  }
-
   // Determine explicit shield purpose (with clean legacy fallback)
   let purpose: ShieldPurpose = 'distribution';
   if (raw.purpose === 'metering' || raw.purpose === 'distribution') {
@@ -294,21 +251,85 @@ export function validateAndNormalizeShield(
     purpose = 'metering';
   }
 
+  const baseShield: ShieldConfig = {
+    id,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    purpose,
+    name,
+    description,
+    phases,
+    earthing,
+    incomerRating,
+    incomerCurve,
+    railCount,
+    modulesPerRail,
+    modules,
+  };
+
+  // Validate optional wires array (capped at 500, verifying nodeId & terminalId)
+  const validNodeIds = new Set<string>(['sys:incomer', 'sys:pe', 'sys:n-main']);
+  for (const idItem of seenIds) validNodeIds.add(idItem);
+  for (const mod of modules) {
+    if (mod.kind === 'rcd' && (mod.rcdLeakageMa ?? 30) < 100) {
+      validNodeIds.add(`sys:n-rcd:${mod.id}`);
+    }
+  }
+  const termCache = new Map<string, Set<string>>();
+  const hasTerminal = (nodeId: string, terminalId: string): boolean => {
+    let set = termCache.get(nodeId);
+    if (!set) {
+      set = new Set(getNodeTerminals(baseShield, nodeId).map((t) => t.id));
+      termCache.set(nodeId, set);
+    }
+    return set.has(terminalId);
+  };
+
+  const wires: ShieldWire[] = [];
+  const seenWireIds = new Set<string>();
+  if (Array.isArray(raw.wires)) {
+    const limit = Math.min(raw.wires.length, 500);
+    for (let i = 0; i < limit; i++) {
+      const rw = raw.wires[i];
+      if (!isRecord(rw)) continue;
+      const from = rw.from;
+      const to = rw.to;
+      if (!isRecord(from) || !isRecord(to)) continue;
+      if (typeof from.nodeId !== 'string' || typeof from.terminalId !== 'string') continue;
+      if (typeof to.nodeId !== 'string' || typeof to.terminalId !== 'string') continue;
+      const fNode = from.nodeId.trim().slice(0, 80);
+      const fTerm = from.terminalId.trim().slice(0, 32);
+      const tNode = to.nodeId.trim().slice(0, 80);
+      const tTerm = to.terminalId.trim().slice(0, 32);
+      if (!validNodeIds.has(fNode) || !validNodeIds.has(tNode)) continue;
+      if (!hasTerminal(fNode, fTerm) || !hasTerminal(tNode, tTerm)) continue;
+      if (fNode === tNode && fTerm === tTerm) continue;
+      if (typeof rw.conductor !== 'string' || !VALID_CONDUCTORS.has(rw.conductor as WireConductor)) continue;
+      if (!isFiniteNum(rw.sectionMm2) || rw.sectionMm2 < 0.5 || rw.sectionMm2 > 50) continue;
+
+      const rawId = typeof rw.id === 'string' && rw.id.trim() ? rw.id.trim().slice(0, 60) : `w-${i + 1}`;
+      const wireId = seenWireIds.has(rawId) ? `${rawId.slice(0, 52)}-${i}` : rawId;
+      seenWireIds.add(wireId);
+
+      const style: WireStyle =
+        typeof rw.style === 'string' && VALID_WIRE_STYLES.has(rw.style as WireStyle)
+          ? (rw.style as WireStyle)
+          : 'wire';
+
+      wires.push({
+        id: wireId,
+        from: { nodeId: fNode, terminalId: fTerm },
+        to: { nodeId: tNode, terminalId: tTerm },
+        conductor: rw.conductor as WireConductor,
+        sectionMm2: Number(rw.sectionMm2),
+        style,
+      });
+    }
+  }
+
   return {
     ok: true,
     shield: {
-      id,
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      purpose,
-      name,
-      description,
-      phases,
-      earthing,
-      incomerRating,
-      incomerCurve,
-      railCount,
-      modulesPerRail,
-      modules,
+      ...baseShield,
       ...(wires.length > 0 ? { wires } : {}),
     },
   };
@@ -610,4 +631,69 @@ export function decodeShieldFromShareParam(
   } catch {
     return { ok: false, error: 'Не удалось прочитать проект щита из ссылки (данные повреждены).' };
   }
+}
+
+async function compressBytesDeflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof CompressionStream === 'undefined') return null;
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    const readPromise = new Response(cs.readable).arrayBuffer();
+    const writer = cs.writable.getWriter();
+    const writePromise = writer.write(new Uint8Array(bytes)).then(() => writer.close());
+    const [out] = await Promise.all([readPromise, writePromise]);
+    return new Uint8Array(out);
+  } catch {
+    return null;
+  }
+}
+
+async function decompressBytesDeflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === 'undefined') return null;
+  try {
+    const ds = new DecompressionStream('deflate-raw');
+    const readPromise = new Response(ds.readable).arrayBuffer();
+    const writer = ds.writable.getWriter();
+    const writePromise = writer.write(new Uint8Array(bytes)).then(() => writer.close());
+    const [out] = await Promise.all([readPromise, writePromise]);
+    return new Uint8Array(out);
+  } catch {
+    return null;
+  }
+}
+
+export async function encodeShieldCompressed(
+  shield: ShieldConfig,
+  compactForQr = false,
+): Promise<string> {
+  const plain = encodeShieldToShareParam(shield, compactForQr);
+  try {
+    const jsonBytes = base64UrlToBytes(plain);
+    const compressed = await compressBytesDeflateRaw(jsonBytes);
+    if (compressed && compressed.length + 2 < jsonBytes.length) {
+      return `z.${bytesToBase64Url(compressed)}`;
+    }
+  } catch {
+    // fallback to uncompressed
+  }
+  return plain;
+}
+
+export async function decodeShieldParamAsync(
+  param: string,
+): Promise<{ ok: true; shield: ShieldConfig } | { ok: false; error: string }> {
+  const clean = param.trim();
+  if (!clean) return { ok: false, error: 'Пустая ссылка на щит.' };
+  if (clean.startsWith('z.')) {
+    try {
+      const compBytes = base64UrlToBytes(clean.slice(2));
+      const rawBytes = await decompressBytesDeflateRaw(compBytes);
+      if (!rawBytes) {
+        return { ok: false, error: 'Не удалось распаковать сжатую ссылку (обновите браузер).' };
+      }
+      return decodeShieldFromShareParam(bytesToBase64Url(rawBytes));
+    } catch {
+      return { ok: false, error: 'Не удалось прочитать сжатую ссылку на щит (данные повреждены).' };
+    }
+  }
+  return decodeShieldFromShareParam(clean);
 }

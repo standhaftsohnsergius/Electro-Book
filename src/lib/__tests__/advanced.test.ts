@@ -246,4 +246,92 @@ describe('advanced calculators & 4P RCD calc', () => {
     expect(lt.fixtureCount).toBeGreaterThanOrEqual(9);
     expect(lt.recommendedPsuWatts).toBeGreaterThanOrEqual(80);
   });
+
+  it('sizes backup switch by max(incomer, load) and warns on >80A or >150A DC', () => {
+    const bigGen = calculateBackupPower({
+      mode: 'generator',
+      phases: 1,
+      essentialLoadKw: 18,
+      hasPumpOrFridge: false,
+      autonomyHours: 2,
+      batteryVoltage: 24,
+      dodPct: 80,
+      incomerA: 25,
+    });
+    expect(bigGen.recommendedSwitchA).toBeGreaterThan(80);
+    expect(bigGen.notes.some((n) => n.includes('80') || n.includes('100') || n.includes('А'))).toBe(true);
+
+    const highDc = calculateBackupPower({
+      mode: 'ups',
+      phases: 1,
+      essentialLoadKw: 3,
+      hasPumpOrFridge: false,
+      autonomyHours: 4,
+      batteryVoltage: 12,
+      dodPct: 80,
+      incomerA: 25,
+    });
+    expect(highDc.notes.some((n) => n.includes('Ток разряда АКБ') && n.includes('48 В'))).toBe(true);
+  });
+
+  it('handles large underfloor heating, EV phase incompatibility / drop, and conduit fill flags', () => {
+    const fhHuge = calculateUnderfloorHeating({
+      totalAreaM2: 200,
+      furniturePct: 0,
+      specificPowerWm2: 200,
+      hoursPerDay: 8,
+      dutyCyclePct: 50,
+      tariffRub: 6,
+    });
+    expect(fhHuge.exceedsSingleCircuit).toBe(true);
+    expect(fhHuge.recommendedContactorA).toBeGreaterThanOrEqual(63);
+
+    const evBadPhase = calculateEvCharger({
+      chargerPowerKw: 11,
+      batteryKwh: 65,
+      houseIncomerA: 25,
+      housePhases: 1,
+      lengthM: 120,
+      baseLoadKw: 2,
+    });
+    expect(evBadPhase.phaseIncompatible).toBe(true);
+
+    const evLongDrop = calculateEvCharger({
+      chargerPowerKw: 22,
+      batteryKwh: 65,
+      houseIncomerA: 40,
+      housePhases: 3,
+      lengthM: 250,
+      baseLoadKw: 2,
+    });
+    expect(evLongDrop.dropOk).toBe(false);
+
+    expect(calculateConduitFill([]).totalCableAreaMm2).toBe(0);
+    const over = calculateConduitFill([{ label: 'ВВГнг 3×2,5', outerDiameterMm: 12, count: 15 }]);
+    expect(over.hasValidOption).toBe(false);
+    const mixed = calculateConduitFill([
+      { label: 'ВВГнг 3×2,5', outerDiameterMm: 10, count: 1 },
+      { label: 'UTP Cat6', outerDiameterMm: 6, count: 1 },
+    ]);
+    expect(mixed.hasMixedVoltage).toBe(true);
+  });
+
+  it('round-trips compressed z. share payload with wires and fits QR limit on 25M 3F preset', async () => {
+    const { encodeShieldCompressed, decodeShieldParamAsync } = await import('../shieldStorage');
+    const { generateAutoWiring } = await import('../wiringEngine');
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const wired: ShieldConfig = { ...home, wires: generateAutoWiring(home) };
+
+    const fullCompressed = await encodeShieldCompressed(wired, false);
+    expect(fullCompressed.startsWith('z.')).toBe(true);
+    const decoded = await decodeShieldParamAsync(fullCompressed);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.shield.wires?.length).toBe(wired.wires?.length);
+    }
+
+    const compactCompressed = await encodeShieldCompressed(wired, true);
+    const qrUrl = `https://standhaftsohnsergius.github.io/Electro-Book/#builder?s=${compactCompressed}`;
+    expect(qrUrl.length).toBeLessThanOrEqual(2200);
+  });
 });

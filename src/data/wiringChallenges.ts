@@ -13,6 +13,7 @@ export interface WiringChallenge {
   id: string;
   num: number;
   title: string;
+  shortTitle: string;
   difficulty: 'Базовый' | 'Средний' | 'Профи';
   symptom: string;
   hint: string;
@@ -41,6 +42,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-1-rcd-n-mix',
     num: 1,
     title: 'Выбивает два УЗО сразу',
+    shortTitle: 'Два УЗО',
     difficulty: 'Базовый',
     symptom:
       'При включении ввода оба групповых УЗО мгновенно отключаются. Автоматы целые, КЗ по фазам нет.',
@@ -84,6 +86,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-2-2p-n-bypass',
     num: 2,
     title: 'Ложная сработка на уличной линии',
+    shortTitle: 'АВ 2P мимо УЗО',
     difficulty: 'Базовый',
     symptom:
       'Добавили двухполюсный автомат на улицу под УЗО. Как только его включают — выбивает УЗО группы.',
@@ -124,6 +127,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-3-pen-order',
     num: 3,
     title: 'Опасное деление PEN в TN-C-S',
+    shortTitle: 'Деление PEN',
     difficulty: 'Средний',
     symptom:
       'В щите системы TN-C-S проводник PEN с ввода завели сразу на шину N. Аудитор бьёт тревогу о порядке деления.',
@@ -164,6 +168,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-4-tt-n-pe',
     num: 4,
     title: 'Запрещённая перемычка N–PE в системе TT',
+    shortTitle: 'N–PE в TT',
     difficulty: 'Средний',
     symptom:
       'В частном доме с собственным контуром заземления (система TT) электрик «по привычке» соединил шину N и шину PE перемычкой.',
@@ -205,6 +210,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-5-spd-thin',
     num: 5,
     title: 'УЗИП в воздухе и тонкая перемычка',
+    shortTitle: 'УЗИП и ввод',
     difficulty: 'Средний',
     symptom:
       'На вводе 40 А монтаж выполнен с двумя грубыми ошибками: перемычка от ввода греется, а УЗИП не сможет отвести грозовой импульс.',
@@ -246,6 +252,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
     id: 'ch-6-contactor-coil',
     num: 6,
     title: 'Катушка контактора выбивает УЗО',
+    shortTitle: 'Катушка КМ',
     difficulty: 'Профи',
     symptom:
       'Мастер-выключатель собран на контакторе КМ. Фаза на катушку A1 идёт с автомата B6 под неотключаемым УЗО, но при запуске щита это УЗО мгновенно выбивает.',

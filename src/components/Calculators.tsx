@@ -268,7 +268,7 @@ export function Calculators() {
             <div className="inspector-fields">
               <div className="field">
                 <label>Мощность нагрузки (кВт)</label>
-                <input type="number" step="0.1" min="0.1" max="50" className="input mono" value={powerKw} onChange={(e) => setPowerKw(Number(e.target.value) || 0.1)} />
+                <input type="number" step="0.1" min="0.1" max="50" className="input mono" value={powerKw} onChange={(e) => { const v = Number(e.target.value); setPowerKw(Number.isFinite(v) ? Math.max(0, v) : 0); }} />
               </div>
               <div className="field">
                 <label>Сеть</label>
@@ -295,7 +295,7 @@ export function Calculators() {
               </div>
               <div className="field">
                 <label>Длина кабеля в один конец (м)</label>
-                <input type="number" min="1" max="500" className="input mono" value={lengthM} onChange={(e) => setLengthM(Number(e.target.value) || 1)} />
+                <input type="number" min="1" max="500" className="input mono" value={lengthM} onChange={(e) => { const v = Number(e.target.value); setLengthM(Number.isFinite(v) ? Math.max(0, v) : 0); }} />
               </div>
               <div className="field">
                 <label>Способ прокладки</label>
@@ -338,8 +338,8 @@ export function Calculators() {
               </div>
               <div style={{ fontSize: '0.84rem', opacity: 0.86 }}>
                 {cableRes.recommendedSection > cableRes.minSectionByCurrent
-                  ? `Сечение увеличено с ${cableRes.minSectionByCurrent} до ${cableRes.recommendedSection} мм² из-за длины трассы (${lengthM} м), чтобы уложиться в ΔU ≤ ${maxDropPct}%.`
-                  : `Запаса сечения ${cableRes.recommendedSection} мм² достаточно и по току, и по падению напряжения.`}
+                  ? `Сечение увеличено с ${cableRes.minSectionByCurrent} до ${cableRes.recommendedSection} мм² из-за длины трассы (${lengthM} м), чтобы уложиться в ΔU ≤ ${maxDropPct}% (расчёт по нагретой жиле: ρ = ${material === 'cu' ? '0,0225' : '0,036'} Ом·мм²/м).`
+                  : `Запаса сечения ${cableRes.recommendedSection} мм² достаточно и по току (${phases}Ф, ГОСТ Р 50571.5.52), и по падению напряжения.`}
               </div>
 
               <div className="result-kpi-grid">
@@ -364,10 +364,12 @@ export function Calculators() {
 
             <div className="callout info">
               <div style={{ fontSize: '0.82rem' }}>
-                <strong>Почему на 2,5 мм² Cu ставят АВ ≤ 16 А, хотя длительный ток кабеля 21–27 А?</strong>{' '}
-                По <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> и <strong>ГОСТ IEC 60898-1-2020</strong> тепловой расцепитель автомата
-                обязан отключиться за 1 час только при токе <strong>I₂ = 1,45 × In</strong> (для 16 А это <strong>23,2 А</strong> — на грани
-                скрытой прокладки 21 А). Плюс бытовые розетки по <strong>ГОСТ IEC 60884-1</strong> рассчитаны максимум на 16 А.
+                <strong>Почему на 2,5 мм² Cu ставят АВ ≤ 16 А, хотя длительный ток кабеля 20–27 А?</strong>{' '}
+                По <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> должны выполняться условия{' '}
+                <strong>Ib ≤ In ≤ Iz</strong> и <strong>I₂ ≤ 1,45 × Iz</strong> (для бытовых АВ по{' '}
+                <strong>ГОСТ IEC 60898-1-2020</strong> ток I₂ = 1,45 × In, поэтому при 16 А это 23,2 А ≤ 1,45 × 20 = 29 А).
+                Но при 3Ф/групповой прокладке в утеплителе Iz падает, плюс бытовые розетки по{' '}
+                <strong>ГОСТ IEC 60884-1</strong> рассчитаны максимум на 16 А.
               </div>
             </div>
 
@@ -420,7 +422,18 @@ export function Calculators() {
               </div>
               <div className="field">
                 <label>Замеренный диаметр d (мм)</label>
-                <input type="number" step="0.01" min="0.5" max="6" className="input mono" value={measuredDiameter} onChange={(e) => setMeasuredDiameter(Number(e.target.value) || 0.5)} />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.5"
+                  max="6"
+                  className="input mono"
+                  value={measuredDiameter}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setMeasuredDiameter(Number.isFinite(v) && v >= 0.5 ? v : 0.5);
+                  }}
+                />
               </div>
             </div>
 
@@ -615,15 +628,46 @@ export function Calculators() {
             <div className="inspector-fields">
               <div className="field full">
                 <label>Мощность тестовой нагрузки (чайник / обогреватель, Вт)</label>
-                <input type="number" step="100" min="500" max="4000" className="input mono" value={kettlePowerW} onChange={(e) => setKettlePowerW(Number(e.target.value) || 1000)} />
+                <input
+                  type="number"
+                  step="100"
+                  min="500"
+                  max="4000"
+                  className="input mono"
+                  value={kettlePowerW}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setKettlePowerW(Number.isFinite(v) && v >= 100 ? v : 100);
+                  }}
+                />
               </div>
               <div className="field">
                 <label>Напряжение на нагрузке L – N (В)</label>
-                <input type="number" min="150" max="260" className="input mono" value={voltageLN} onChange={(e) => setVoltageLN(Number(e.target.value) || 220)} />
+                <input
+                  type="number"
+                  min="150"
+                  max="260"
+                  className="input mono"
+                  value={voltageLN}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setVoltageLN(Number.isFinite(v) && v >= 50 ? v : 220);
+                  }}
+                />
               </div>
               <div className="field">
                 <label>Напряжение на нагрузке L – PE (В)</label>
-                <input type="number" min="30" max="260" className="input mono" value={voltageLPE} onChange={(e) => setVoltageLPE(Number(e.target.value) || 100)} />
+                <input
+                  type="number"
+                  min="1"
+                  max="260"
+                  className="input mono"
+                  value={voltageLPE}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setVoltageLPE(Number.isFinite(v) && v >= 1 ? v : 1);
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -631,7 +675,9 @@ export function Calculators() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="result-highlight">
               <div style={{ fontSize: '0.82rem', opacity: 0.8 }}>Ориентировочное сопротивление контура Rз</div>
-              <div className="result-big">≈ {earthingRes.estimatedResistanceOhm} Ом</div>
+              <div className="result-big">
+                {earthingRes.measurementInvalid ? 'Ошибка замера' : `≈ ${earthingRes.estimatedResistanceOhm} Ом`}
+              </div>
               <div className="result-kpi-grid">
                 <div className="result-kpi">
                   <div className="result-kpi-label">Просадка ΔU (L-N vs L-PE)</div>
@@ -644,8 +690,8 @@ export function Calculators() {
               </div>
             </div>
 
-            <div className={`callout ${earthingRes.status === 'good' ? 'ok' : earthingRes.status === 'acceptable_tt' ? 'warn' : 'danger'}`}>
-              {earthingRes.status === 'good' ? <CheckCircle2 size={18} className="callout-icon" /> : <AlertTriangle size={18} className="callout-icon" />}
+            <div className={`callout ${earthingRes.measurementInvalid ? 'danger' : earthingRes.status === 'good' ? 'ok' : earthingRes.status === 'acceptable_tt' ? 'warn' : 'danger'}`}>
+              {!earthingRes.measurementInvalid && earthingRes.status === 'good' ? <CheckCircle2 size={18} className="callout-icon" /> : <AlertTriangle size={18} className="callout-icon" />}
               <div>{earthingRes.verdict}</div>
             </div>
           </div>

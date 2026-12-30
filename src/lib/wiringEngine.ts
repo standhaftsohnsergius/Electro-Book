@@ -635,7 +635,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
     }
   }
 
-  // Helper to comb-chain phase inputs from a single source (keeps clamp wire count clean)
+  // Helper to comb-chain phase & neutral inputs from a single source (keeps clamp wire count clean)
   const combUsed = new Map<string, WireEndpoint>();
   const feedPhase = (
     target: WireEndpoint,
@@ -660,6 +660,20 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
     add(src, target, phase, section);
   };
 
+  let lastNeutralComb: WireEndpoint | null = null;
+  const feedNeutral = (target: WireEndpoint, section: number, allowComb = true) => {
+    if (allowComb && !crossMod && preContactorN.nodeId !== SYS_N_MAIN) {
+      if (lastNeutralComb) {
+        add(lastNeutralComb, target, 'N', section, 'comb');
+      } else {
+        add(preContactorN, target, 'N', section);
+      }
+      lastNeutralComb = target;
+      return;
+    }
+    add(preContactorN, target, 'N', section);
+  };
+
   // 4. Group RCDs (< 100 mA) and their children
   const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
   const groupRcdIds = new Set(groupRcds.map((r) => r.id));
@@ -682,7 +696,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
       const p: PhaseKey = shield.phases === 3 && (rcd.phase === 'L2' || rcd.phase === 'L3') ? rcd.phase : 'L1';
       feedPhase({ nodeId: rcd.id, terminalId: 'L_in' }, p, isPre, mainWire, !isPre);
     }
-    add(preContactorN, { nodeId: rcd.id, terminalId: 'N_in' }, 'N', mainWire);
+    feedNeutral({ nodeId: rcd.id, terminalId: 'N_in' }, mainWire);
     add({ nodeId: rcd.id, terminalId: 'N_out' }, nBusIn, 'N', mainWire);
 
     const children = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id);
@@ -742,7 +756,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
       const p: PhaseKey = shield.phases === 3 && (rcbo.phase === 'L2' || rcbo.phase === 'L3') ? rcbo.phase : 'L1';
       feedPhase({ nodeId: rcbo.id, terminalId: 'L_in' }, p, isPre, mainWire, !isPre);
     }
-    add(preContactorN, { nodeId: rcbo.id, terminalId: 'N_in' }, 'N', mainWire);
+    feedNeutral({ nodeId: rcbo.id, terminalId: 'N_in' }, mainWire);
   }
 
   // 6. Direct MCBs (not under RCD and not metering incomer)
@@ -762,13 +776,13 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
         feedPhase({ nodeId: mcb.id, terminalId: `${p}_in` }, p, isPre, sec, false);
       }
       if (mcb.poles === 4) {
-        add(preContactorN, { nodeId: mcb.id, terminalId: 'N_in' }, 'N', sec);
+        feedNeutral({ nodeId: mcb.id, terminalId: 'N_in' }, sec);
       }
     } else {
       const p: PhaseKey = shield.phases === 3 && (mcb.phase === 'L2' || mcb.phase === 'L3') ? mcb.phase : 'L1';
       feedPhase({ nodeId: mcb.id, terminalId: 'L_in' }, p, isPre, sec, false);
       if (mcb.poles === 2) {
-        add(preContactorN, { nodeId: mcb.id, terminalId: 'N_in' }, 'N', sec);
+        feedNeutral({ nodeId: mcb.id, terminalId: 'N_in' }, sec);
       }
     }
   }
@@ -1311,10 +1325,12 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
   for (const mod of shield.modules) {
     const terms = getModuleTerminals(mod);
 
-    // 8. RCD zone mismatch on paired phase/neutral terminals
+    // 8. RCD zone mismatch on paired phase/neutral terminals (bidirectional, all phases on 4P MCB)
     const pairs: [string, string][] = [];
-    if (mod.kind === 'mcb' && (mod.poles === 2 || mod.poles === 4)) {
-      pairs.push([mod.poles === 4 ? 'L1_in' : 'L_in', 'N_in']);
+    if (mod.kind === 'mcb' && mod.poles === 2) {
+      pairs.push(['L_in', 'N_in']);
+    } else if (mod.kind === 'mcb' && mod.poles === 4) {
+      pairs.push(['L1_in', 'N_in'], ['L2_in', 'N_in'], ['L3_in', 'N_in']);
     }
     if (mod.kind === 'contactor') {
       pairs.push(['A1', 'A2']);
@@ -1328,7 +1344,9 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
     for (const [lt, nt] of pairs) {
       const lState = getState(mod.id, lt);
       const nState = getState(mod.id, nt);
-      if (lState.rcdZones.size > 0 && nState.neutrals.size > 0) {
+      if (lState.phases.size === 0 || nState.neutrals.size === 0) continue;
+
+      if (lState.rcdZones.size > 0) {
         const expected = Array.from(lState.rcdZones).map((z) => `N_rcd:${z}`);
         const matches = expected.some((en) => nState.neutrals.has(en));
         if (!matches) {
@@ -1341,7 +1359,23 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
             wireIds: [...wiresTouching(`${mod.id}::${lt}`), ...wiresTouching(`${mod.id}::${nt}`)],
             nodeIds: [mod.id],
           });
+          continue;
         }
+      }
+
+      const reverseMismatch = Array.from(nState.neutrals).some(
+        (nTag) => nTag.startsWith('N_rcd:') && !lState.rcdZones.has(nTag.slice('N_rcd:'.length)),
+      );
+      if (reverseMismatch) {
+        pushFinding({
+          id: `wire-rcd-zone-nmismatch-${mod.id}-${lt}`,
+          severity: 'error',
+          title: `Рассогласование фазы и нуля УЗО у «${mod.label}»`,
+          detail: 'УЗО будет выбивать: ноль взят после УЗО, а фаза — мимо этого УЗО! Запитайте фазу и ноль от одного и того же УЗО.',
+          ruleRef: 'Правило нулей УЗО',
+          wireIds: [...wiresTouching(`${mod.id}::${lt}`), ...wiresTouching(`${mod.id}::${nt}`)],
+          nodeIds: [mod.id],
+        });
       }
     }
 
@@ -1955,7 +1989,7 @@ export function simulateLiveWiring(
   }
   if (shortKeys.length > 0) {
     for (const mod of shield.modules) {
-      if ((mod.kind === 'mcb' || mod.kind === 'rcbo' || mod.kind === 'load_switch') && mod.enabled !== false) {
+      if ((mod.kind === 'mcb' || mod.kind === 'rcbo') && mod.enabled !== false) {
         const terms = getModuleTerminals(mod);
         const feedsShort = terms
           .filter((t) => t.role === 'phase')
@@ -2013,8 +2047,10 @@ export function simulateLiveWiring(
   for (const mod of shield.modules) {
     if (mod.enabled === false) continue;
     const pairs: [string, string][] = [];
-    if (mod.kind === 'mcb' && (mod.poles === 2 || mod.poles === 4)) {
-      pairs.push([mod.poles === 4 ? 'L1_in' : 'L_in', 'N_in']);
+    if (mod.kind === 'mcb' && mod.poles === 2) {
+      pairs.push(['L_in', 'N_in']);
+    } else if (mod.kind === 'mcb' && mod.poles === 4) {
+      pairs.push(['L1_in', 'N_in'], ['L2_in', 'N_in'], ['L3_in', 'N_in']);
     }
     if (mod.kind === 'contactor') pairs.push(['A1', 'A2']);
     if (mod.kind === 'smart_relay') pairs.push(['L_in', 'N']);

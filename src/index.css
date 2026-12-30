@@ -158,6 +158,7 @@ a:hover {
 }
 
 .brand-title {
+  display: block;
   font-size: 1.1rem;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -166,6 +167,7 @@ a:hover {
 }
 
 .brand-sub {
+  display: block;
   font-size: 0.72rem;
   color: var(--ink-muted);
   font-weight: 500;
@@ -347,6 +349,22 @@ a:hover {
   border-color: var(--copper-hover);
 }
 
+.btn-copper .badge {
+  background: rgba(15, 23, 34, 0.85);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.btn-copper .badge-ok {
+  background: #14532d;
+  color: #dcfce7;
+}
+
+.btn-copper .badge-danger {
+  background: #991b1b;
+  color: #fee2e2;
+}
+
 .btn-danger {
   background: var(--danger-soft);
   border-color: rgba(190, 45, 35, 0.3);
@@ -356,6 +374,17 @@ a:hover {
 .btn-danger:hover:not(:disabled) {
   background: var(--danger);
   color: #fff;
+}
+
+.btn:focus-visible,
+.pill-btn:focus-visible,
+.nav-tab:focus-visible,
+.palette-item:focus-visible,
+.busbar-n-header-btn:focus-visible,
+.din-term-pin:focus-visible,
+.busbar-screw-pin:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 
 .btn-sm {
@@ -1199,7 +1228,7 @@ a:hover {
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 0.74rem;
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(248, 250, 252, 0.88);
   padding: 8px;
   text-align: center;
 }
@@ -1568,6 +1597,12 @@ a:hover {
 @media (max-width: 1160px) {
   .header-inner {
     flex-wrap: wrap;
+  }
+
+  .kb-sidebar,
+  .inspector-panel,
+  .diag-detail-sticky {
+    top: 112px;
   }
 }
 
@@ -2235,14 +2270,29 @@ a:hover {
   border-color: rgba(148, 163, 184, 0.28);
 }
 
-[data-theme='dark'] .din-module.is-sim-tripped {
-  border-color: #ef4444;
-  background: linear-gradient(180deg, #521d24 0%, #371318 100%);
+[data-theme='dark'] .btn-copper,
+[data-theme='dark'] .help-step-num,
+[data-theme='dark'] .pill-btn.is-wiring-opt {
+  color: #0f1722;
+}
+
+[data-theme='dark'] .btn-danger:hover:not(:disabled) {
+  color: #0f1722;
+}
+
+[data-theme='dark'] .sticker-preview-wrap {
+  color: #0f172a;
+}
+
+[data-theme='dark'] .sticker-preview-wrap .calibration-ruler,
+[data-theme='dark'] .sticker-preview-wrap .sticker-rail-caption {
+  color: #334155;
 }
 
 [data-theme='dark'] .din-empty-slots {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: #3d526e;
+  background: rgba(15, 23, 34, 0.9);
+  border-color: #64748b;
+  color: #e2e8f0;
 }
 
 [data-theme='dark'] .diagram-svg-wrap {
@@ -2254,44 +2304,7 @@ a:hover {
   border: 1px solid #355275;
 }
 
-/* ==================== INTERACTIVE WIRING EDITOR (STAGE 1 MVP) ==================== */
-
-.wiring-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 16px;
-  align-items: start;
-}
-
-.wiring-main {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.wiring-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  position: sticky;
-  top: 84px;
-}
-
-.wiring-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-}
-
-.wiring-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
+/* ==================== WIRING LIST & SHARED PILL STYLES ==================== */
 
 .wiring-check-pill {
   display: inline-flex;
@@ -2307,111 +2320,11 @@ a:hover {
   cursor: pointer;
 }
 
-.wiring-defaults-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-}
-
-.wiring-defaults-bar .select {
-  width: auto;
-  min-width: 112px;
-  padding: 5px 8px;
-  font-size: 0.8rem;
-}
-
-.wiring-pending-banner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-}
-
-.wiring-canvas-card {
-  padding: 12px 14px;
-  min-width: 0;
-}
-
-.wiring-canvas-wrap {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: #f8fafc;
-  padding: 6px;
-}
-
-.wiring-svg {
-  display: block;
-  min-width: 820px;
-  height: auto;
-}
-
-.wiring-rail-metal {
-  fill: #e2e8f0;
-  stroke: #94a3b8;
-  stroke-width: 1;
-}
-
-.wiring-node-box {
-  fill: #ffffff;
-  stroke: #94a3b8;
-  stroke-width: 1.5;
-  transition: stroke 120ms ease;
-}
-
-.wiring-node-box.is-bus {
-  fill: #f1f5f9;
-  stroke: #64748b;
-}
-
-.wiring-node-box.is-selected {
-  stroke: #c66b2b;
-  stroke-width: 2.5;
-}
-
-.wiring-node-box.is-error {
-  stroke: #dc2626;
-  fill: #fef2f2;
-  stroke-width: 2.2;
-}
-
-.wiring-node-title {
-  fill: #0f172a;
-}
-
-.wiring-node-sub {
-  fill: #475569;
-}
-
-.wiring-term-label {
-  fill: #334155;
-  pointer-events: none;
-}
-
-.wiring-terminal:focus {
-  outline: none;
-}
-
-.wiring-terminal:hover circle:nth-of-type(2) {
-  stroke-width: 2.8;
-}
-
 .wiring-list {
   display: grid;
   gap: 6px;
   max-height: 280px;
   overflow-y: auto;
-}
-
-.wiring-sidebar .audit-list {
-  max-height: 360px;
-  overflow-y: auto;
-  padding-right: 2px;
 }
 
 .wiring-list-row {
@@ -2466,43 +2379,6 @@ a:hover {
 .audit-item.is-highlighted {
   outline: 2px solid var(--copper);
   outline-offset: 1px;
-}
-
-[data-theme='dark'] .wiring-canvas-wrap {
-  background: #f1f5f9;
-}
-
-@media (max-width: 1040px) {
-  .wiring-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .wiring-sidebar {
-    position: static;
-  }
-}
-
-@media (max-width: 720px) {
-  .wiring-filters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-
-  .wiring-filters::-webkit-scrollbar {
-    display: none;
-  }
-
-  .wiring-filters > * {
-    flex-shrink: 0;
-  }
-
-  .wiring-defaults-bar .select {
-    font-size: 16px;
-    flex: 1 1 120px;
-  }
 }
 
 /* ==================== STAGE 2: DIN-RAIL COMPACT WIRING, GHOST PATHS, SIMULATOR & TRAINER ==================== */
@@ -2711,16 +2587,25 @@ a:hover {
 }
 
 .busbar-select-btn {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
   border: none;
   background: transparent;
-  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
   cursor: pointer;
-  border-radius: inherit;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.busbar-select-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .busbar-select-btn:focus-visible {
@@ -2731,7 +2616,6 @@ a:hover {
 .busbar-caption {
   position: relative;
   z-index: 2;
-  pointer-events: none;
 }
 
 .busbar-screw-group,
@@ -2823,7 +2707,6 @@ a:hover {
 .busbar-n-code {
   position: relative;
   z-index: 2;
-  pointer-events: none;
   font-family: var(--font-mono);
   font-size: 0.67rem;
   font-weight: 800;
@@ -3012,6 +2895,13 @@ a:hover {
   position: sticky;
   left: 0;
   z-index: 2;
+  width: calc(100cqw - 76px);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.din-rail-block.has-wires .din-empty-slots {
+  height: 180px;
 }
 
 .din-module {
@@ -3019,8 +2909,21 @@ a:hover {
 }
 
 .din-module.has-pins {
-  padding-top: 15px;
-  padding-bottom: 13px;
+  height: 180px;
+  padding-top: 19px;
+  padding-bottom: 20px;
+}
+
+.din-module.has-pins .din-footer-tags {
+  gap: 2px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+.din-module.has-pins .din-micro-tag {
+  font-size: 0.52rem;
+  padding: 0 3px;
+  line-height: 1.25;
 }
 
 .din-module.has-pins:hover {
@@ -3162,11 +3065,6 @@ button.din-test-btn:hover {
   color: #fecaca;
 }
 
-.wiring-node-box.is-unpowered {
-  opacity: 0.68;
-  fill: #e2e8f0;
-}
-
 /* Challenge trainer bar */
 .challenge-bar {
   margin-bottom: 14px;
@@ -3279,30 +3177,54 @@ button.din-test-btn:hover {
 }
 
 @media (max-width: 720px) {
-  .rail-tools-sub {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 3px;
+  .wiring-drawer-card .rail-tools-row:not(.rail-tools-sub) {
+    gap: 5px;
   }
 
-  .rail-tools-sub::-webkit-scrollbar {
+  .rail-tools-sub {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 5px;
+    padding-bottom: 0;
+  }
+
+  .rail-tools-sep {
     display: none;
   }
 
-  .rail-tools-sub > * {
-    flex-shrink: 0;
+  .rail-tools-label {
+    width: 100%;
+    white-space: normal;
   }
 
   .rail-mini-select {
+    flex: 1 1 105px;
+    min-width: 0;
     font-size: 16px;
     height: auto;
     padding: 4px 8px;
   }
 
   .enclosure-stage.has-wires {
-    padding: 0 14px 8px;
+    padding: 0 14px 10px 34px;
+  }
+
+  .busbar-n-cells {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .busbar-n-cells::-webkit-scrollbar {
+    display: none;
+  }
+
+  .busbar-n-cell {
+    padding: 2px 5px;
+    flex-shrink: 0;
   }
 }
 
@@ -3325,6 +3247,7 @@ button.din-test-btn:hover {
     --border: #cbd5e1;
     --border-strong: #64748b;
     --steel: #1e2d3d;
+    --phase-l2: #1f262e;
     color-scheme: light;
   }
 
@@ -3360,6 +3283,25 @@ button.din-test-btn:hover {
     border: none !important;
     padding: 0 !important;
     overflow: visible !important;
+  }
+
+  .table-wrap {
+    overflow: visible !important;
+  }
+
+  .sticker-strip {
+    flex-wrap: wrap !important;
+  }
+
+  .sticker-cell {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .door-schedule-footer {
+    background: #fef3c7 !important;
+    color: #78350f !important;
+    border-color: #d97706 !important;
   }
 
   .diagram-svg-wrap svg,

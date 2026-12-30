@@ -491,11 +491,11 @@ export function DinRailWiringOverlay({
 
       const fCol = getFerruleColor(w.sectionMm2);
       const stubFromPath = pointsToRoundedPath(
-        [{ x: from.x, y: from.y }, { x: from.x, y: from.y + dir1 * stubLen }],
+        [{ x: from.x, y: from.y + dir1 * 5.5 }, { x: from.x, y: from.y + dir1 * (stubLen + 2) }],
         2,
       );
       const stubToPath = pointsToRoundedPath(
-        [{ x: to.x, y: to.y }, { x: to.x, y: to.y + dir2 * stubLen }],
+        [{ x: to.x, y: to.y + dir2 * 5.5 }, { x: to.x, y: to.y + dir2 * (stubLen + 2) }],
         2,
       );
 
@@ -574,8 +574,8 @@ export function DinRailWiringOverlay({
         stubFromPath,
         stubToPath,
         fullPath,
-        ferruleFrom: { x: from.x, y: from.y + dir1 * 3.6, color: fCol },
-        ferruleTo: { x: to.x, y: to.y + dir2 * 3.6, color: fCol },
+        ferruleFrom: { x: from.x, y: from.y + dir1 * 6.5, color: fCol },
+        ferruleTo: { x: to.x, y: to.y + dir2 * 6.5, color: fCol },
         color,
         ghostColor,
         isGroundStripe,

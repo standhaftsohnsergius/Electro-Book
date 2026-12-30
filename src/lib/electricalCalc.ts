@@ -20,49 +20,93 @@ export interface CableCalcResult {
   ampacityOk: boolean;
 }
 
+function safeFinite(value: number, fallback: number, min: number, max = Infinity): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
 const STANDARD_BREAKERS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100];
 
-// ГОСТ Р 50571.5.52-2011 (табл. B.52.2/B.52.4, способ B1/B2 — в трубе/штробе)
-const AMPACITY_CU_CONCEALED: Record<number, number> = {
-  1.5: 15,
-  2.5: 21,
-  4: 27,
-  6: 34,
-  10: 50,
-  16: 68,
-  25: 89,
+// ГОСТ Р 50571.5.52-2011 табл. B.52.2 (2 нагруженные жилы — 1Ф) и B.52.4 (3 нагруженные жилы — 3Ф)
+// Способ B2 (многожильный кабель в трубе/штробе)
+const AMPACITY_CU_CONCEALED_1P: Record<number, number> = {
+  1.5: 16.5,
+  2.5: 23,
+  4: 30,
+  6: 38,
+  10: 52,
+  16: 69,
+  25: 90,
 };
 
-// ГОСТ 31996-2012 (табл. 19) / ГОСТ Р 50571.5.52-2011 (способ C)
-const AMPACITY_CU_OPEN: Record<number, number> = {
+const AMPACITY_CU_CONCEALED_3P: Record<number, number> = {
+  1.5: 15,
+  2.5: 20,
+  4: 27,
+  6: 34,
+  10: 46,
+  16: 62,
+  25: 80,
+};
+
+// Способ C (открыто / по стене / лоток)
+const AMPACITY_CU_OPEN_1P: Record<number, number> = {
   1.5: 19.5,
   2.5: 27,
   4: 36,
   6: 46,
   10: 63,
-  16: 84,
+  16: 85,
   25: 112,
 };
 
-const AMPACITY_AL_CONCEALED: Record<number, number> = {
-  2.5: 16,
-  4: 21,
-  6: 26,
-  10: 38,
-  16: 55,
-  25: 70,
+const AMPACITY_CU_OPEN_3P: Record<number, number> = {
+  1.5: 17.5,
+  2.5: 24,
+  4: 32,
+  6: 41,
+  10: 57,
+  16: 76,
+  25: 96,
 };
 
-const AMPACITY_AL_OPEN: Record<number, number> = {
-  2.5: 20,
+const AMPACITY_AL_CONCEALED_1P: Record<number, number> = {
+  2.5: 17.5,
+  4: 23,
+  6: 29,
+  10: 40,
+  16: 53,
+  25: 69,
+};
+
+const AMPACITY_AL_CONCEALED_3P: Record<number, number> = {
+  2.5: 15.5,
+  4: 21,
+  6: 27,
+  10: 36,
+  16: 46,
+  25: 61,
+};
+
+const AMPACITY_AL_OPEN_1P: Record<number, number> = {
+  2.5: 21,
   4: 28,
   6: 36,
-  10: 50,
-  16: 65,
-  25: 85,
+  10: 49,
+  16: 66,
+  25: 83,
 };
 
-// Practical safe max MCB for standard sections (matches residential cable protection)
+const AMPACITY_AL_OPEN_3P: Record<number, number> = {
+  2.5: 18.5,
+  4: 25,
+  6: 32,
+  10: 44,
+  16: 59,
+  25: 73,
+};
+
+// Practical safe max MCB for standard sections (also constrained by ampMap[s] per ГОСТ Р 50571.4.43 п. 433.1: In ≤ Iz)
 const SAFE_BREAKER_CU: Record<number, number> = {
   1.5: 10,
   2.5: 16,
@@ -82,47 +126,61 @@ const SAFE_BREAKER_AL: Record<number, number> = {
   25: 63,
 };
 
+function getAmpacityMap(input: Pick<CableCalcInput, 'material' | 'mounting' | 'phases'>): Record<number, number> {
+  if (input.material === 'cu') {
+    if (input.mounting === 'concealed') {
+      return input.phases === 3 ? AMPACITY_CU_CONCEALED_3P : AMPACITY_CU_CONCEALED_1P;
+    }
+    return input.phases === 3 ? AMPACITY_CU_OPEN_3P : AMPACITY_CU_OPEN_1P;
+  }
+  if (input.mounting === 'concealed') {
+    return input.phases === 3 ? AMPACITY_AL_CONCEALED_3P : AMPACITY_AL_CONCEALED_1P;
+  }
+  return input.phases === 3 ? AMPACITY_AL_OPEN_3P : AMPACITY_AL_OPEN_1P;
+}
+
 export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult {
   const voltage = input.phases === 3 ? 400 : 230;
-  const cosPhi = Math.max(0.5, Math.min(1, input.cosPhi));
+  const powerKw = safeFinite(input.powerKw, 0.1, 0, 500);
+  const lengthM = safeFinite(input.lengthM, 1, 0, 2000);
+  const cosPhi = safeFinite(input.cosPhi, 1, 0.5, 1);
+  const maxDropPct = safeFinite(input.maxDropPct, 4, 0.5, 20);
+
   const currentA =
     input.phases === 3
-      ? (input.powerKw * 1000) / (Math.sqrt(3) * voltage * cosPhi)
-      : (input.powerKw * 1000) / (voltage * cosPhi);
+      ? (powerKw * 1000) / (Math.sqrt(3) * voltage * cosPhi)
+      : (powerKw * 1000) / (voltage * cosPhi);
 
   const recommendedBreakerA = STANDARD_BREAKERS.find((b) => b >= currentA) ?? 100;
 
   const sections = input.material === 'cu' ? [1.5, 2.5, 4, 6, 10, 16, 25] : [2.5, 4, 6, 10, 16, 25];
   const safeMap = input.material === 'cu' ? SAFE_BREAKER_CU : SAFE_BREAKER_AL;
-  const ampMap =
-    input.material === 'cu'
-      ? input.mounting === 'concealed'
-        ? AMPACITY_CU_CONCEALED
-        : AMPACITY_CU_OPEN
-      : input.mounting === 'concealed'
-        ? AMPACITY_AL_CONCEALED
-        : AMPACITY_AL_OPEN;
+  const ampMap = getAmpacityMap(input);
 
   const minSectionByCurrent =
-    sections.find((s) => safeMap[s] >= recommendedBreakerA && ampMap[s] >= currentA) ?? sections[sections.length - 1];
+    sections.find((s) => safeMap[s] >= recommendedBreakerA && ampMap[s] >= recommendedBreakerA && ampMap[s] >= currentA) ??
+    sections[sections.length - 1];
 
-  const rho = input.material === 'cu' ? 0.0175 : 0.0282; // Ohm*mm²/m at ~20C
+  // Рабочая температура жилы (~70 °C ПВХ, ГОСТ Р 50571.5.52 Приложение G: ρ₁ = 1,25 × ρ₂₀)
+  const rho = input.material === 'cu' ? 0.0225 : 0.036;
   const factor = input.phases === 3 ? Math.sqrt(3) : 2;
 
   let recommendedSection = minSectionByCurrent;
   for (const s of sections) {
     if (s < minSectionByCurrent) continue;
-    const dropV = (factor * currentA * input.lengthM * rho * cosPhi) / s;
+    const dropV = (factor * currentA * lengthM * rho * cosPhi) / s;
     const dropPct = (dropV / voltage) * 100;
     recommendedSection = s;
-    if (dropPct <= input.maxDropPct) break;
+    if (dropPct <= maxDropPct) break;
   }
 
-  const voltageDropV = (factor * currentA * input.lengthM * rho * cosPhi) / recommendedSection;
+  const voltageDropV = (factor * currentA * lengthM * rho * cosPhi) / recommendedSection;
   const voltageDropPct = (voltageDropV / voltage) * 100;
   const ampacityA = ampMap[recommendedSection] ?? 0;
   const ampacityOk =
-    currentA <= ampacityA && recommendedBreakerA <= (safeMap[recommendedSection] ?? 0);
+    currentA <= ampacityA &&
+    recommendedBreakerA <= ampacityA &&
+    recommendedBreakerA <= (safeMap[recommendedSection] ?? 0);
 
   return {
     currentA: Number(currentA.toFixed(2)),
@@ -132,7 +190,7 @@ export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult
     voltageDropV: Number(voltageDropV.toFixed(2)),
     voltageDropPct: Number(voltageDropPct.toFixed(2)),
     ampacityA,
-    dropOk: voltageDropPct <= input.maxDropPct,
+    dropOk: voltageDropPct <= maxDropPct,
     ampacityOk,
   };
 }
@@ -159,12 +217,13 @@ export interface WireCheckResult {
 }
 
 export function checkWireDiameter(diameterMm: number, declaredSectionMm2: number): WireCheckResult {
-  const safeD = Math.max(0.1, diameterMm);
+  const safeD = safeFinite(diameterMm, 0.1, 0.1, 25);
+  const safeDeclared = safeFinite(declaredSectionMm2, 1.5, 0.5, 50);
   const measuredSectionMm2 = (Math.PI * safeD * safeD) / 4;
-  const deviationPct = ((measuredSectionMm2 - declaredSectionMm2) / declaredSectionMm2) * 100;
+  const deviationPct = ((measuredSectionMm2 - safeDeclared) / safeDeclared) * 100;
   // IACS pure annealed copper resistivity at 20°C: 17.241 Ohm*mm²/km
   const estimatedR20OhmKm = 17.241 / measuredSectionMm2;
-  const gostMaxR20OhmKm = GOST_22483_MAX_R20_CU_CLASS1[declaredSectionMm2] ?? null;
+  const gostMaxR20OhmKm = GOST_22483_MAX_R20_CU_CLASS1[safeDeclared] ?? null;
 
   let verdict: WireCheckResult['verdict'] = 'gost';
   let verdictText =
@@ -186,18 +245,18 @@ export function checkWireDiameter(diameterMm: number, declaredSectionMm2: number
         : 'Небольшое занижение (в пределах допусков по сопротивлению жилы ГОСТ 22483-2021, если медь чистая). Не нагружайте линию на 100%.';
   }
 
-  // Thresholds match exact minimum geometric area S = 17.241 / R20_max (ГОСТ 22483-2021)
+  // Exact minimum geometric areas S = 17.241 / R20_max (ГОСТ 22483-2021)
   let maxSafeBreakerA = 6;
-  if (measuredSectionMm2 >= 14.99) maxSafeBreakerA = 63;
-  else if (measuredSectionMm2 >= 9.42) maxSafeBreakerA = 50;
-  else if (measuredSectionMm2 >= 5.60) maxSafeBreakerA = 32;
-  else if (measuredSectionMm2 >= 3.74) maxSafeBreakerA = 25;
-  else if (measuredSectionMm2 >= 2.32) maxSafeBreakerA = 16;
-  else if (measuredSectionMm2 >= 1.42) maxSafeBreakerA = 10;
+  if (measuredSectionMm2 >= 17.241 / 1.15) maxSafeBreakerA = 63;
+  else if (measuredSectionMm2 >= 17.241 / 1.83) maxSafeBreakerA = 50;
+  else if (measuredSectionMm2 >= 17.241 / 3.08) maxSafeBreakerA = 32;
+  else if (measuredSectionMm2 >= 17.241 / 4.61) maxSafeBreakerA = 25;
+  else if (measuredSectionMm2 >= 17.241 / 7.41) maxSafeBreakerA = 16;
+  else if (measuredSectionMm2 >= 17.241 / 12.1) maxSafeBreakerA = 10;
 
   return {
     measuredSectionMm2: Number(measuredSectionMm2.toFixed(2)),
-    declaredSectionMm2,
+    declaredSectionMm2: safeDeclared,
     deviationPct: Number(deviationPct.toFixed(1)),
     estimatedR20OhmKm: Number(estimatedR20OhmKm.toFixed(2)),
     gostMaxR20OhmKm,
@@ -224,27 +283,30 @@ export function evaluateRcdProtection(
   polesMode: '2P' | '4P' = '2P',
   downstreamPhases?: ('L1' | 'L2' | 'L3' | '3P')[],
 ): RcdCheckResult {
-  let sumDownstreamA = downstreamBreakers.reduce((a, b) => a + b, 0);
+  const safeIncomerA = safeFinite(incomerA, 25, 1, 400);
+  const safeRcdA = safeFinite(rcdA, 40, 1, 400);
+  let sumDownstreamA = downstreamBreakers.reduce((a, b) => a + safeFinite(b, 0, 0, 400), 0);
   let phaseDetail = '';
 
   if (polesMode === '4P') {
     const perPhase = { L1: 0, L2: 0, L3: 0 };
     downstreamBreakers.forEach((amp, idx) => {
+      const safeAmp = safeFinite(amp, 0, 0, 400);
       const ph = downstreamPhases?.[idx] ?? (idx % 3 === 0 ? 'L1' : idx % 3 === 1 ? 'L2' : 'L3');
       if (ph === '3P') {
-        perPhase.L1 += amp;
-        perPhase.L2 += amp;
-        perPhase.L3 += amp;
+        perPhase.L1 += safeAmp;
+        perPhase.L2 += safeAmp;
+        perPhase.L3 += safeAmp;
       } else {
-        perPhase[ph] += amp;
+        perPhase[ph] += safeAmp;
       }
     });
     sumDownstreamA = Math.max(perPhase.L1, perPhase.L2, perPhase.L3);
     phaseDetail = ` (макс. на фазу: L1=${perPhase.L1} А, L2=${perPhase.L2} А, L3=${perPhase.L3} А)`;
   }
 
-  const byIncomer = incomerA <= rcdA;
-  const bySum = downstreamBreakers.length > 0 && sumDownstreamA <= rcdA;
+  const byIncomer = safeIncomerA <= safeRcdA;
+  const bySum = downstreamBreakers.length > 0 && sumDownstreamA <= safeRcdA;
 
   let protectedBy: RcdCheckResult['protectedBy'] = 'none';
   if (byIncomer) protectedBy = 'incomer';
@@ -253,7 +315,7 @@ export function evaluateRcdProtection(
   const isProtected = byIncomer || bySum;
 
   const standardRcd = [16, 25, 40, 63, 80, 100];
-  const minTarget = Math.min(incomerA, sumDownstreamA || incomerA);
+  const minTarget = Math.min(safeIncomerA, sumDownstreamA || safeIncomerA);
   const minRecommendedRcdA = standardRcd.find((v) => v >= minTarget) ?? 100;
 
   let leakageWarning: string | null = null;
@@ -265,11 +327,11 @@ export function evaluateRcdProtection(
 
   let explanation = '';
   if (byIncomer) {
-    explanation = `УЗО (${rcdA} А, ${polesMode}) полностью защищено вводным автоматом (${incomerA} А ≤ ${rcdA} А): нагрузка нижестоящих автоматов ${sumDownstreamA} А${phaseDetail} не опасна для контактов УЗО.`;
+    explanation = `УЗО (${safeRcdA} А, ${polesMode}) полностью защищено вводным автоматом (${safeIncomerA} А ≤ ${safeRcdA} А): нагрузка нижестоящих автоматов ${sumDownstreamA} А${phaseDetail} не опасна для контактов УЗО.`;
   } else if (bySum) {
-    explanation = `Вводной автомат (${incomerA} А) больше УЗО (${rcdA} А), но нижестоящие автоматы (${sumDownstreamA} А${phaseDetail} ≤ ${rcdA} А) защищают УЗО от перегрузки.`;
+    explanation = `Вводной автомат (${safeIncomerA} А) больше УЗО (${safeRcdA} А), но нижестоящие автоматы (${sumDownstreamA} А${phaseDetail} ≤ ${safeRcdA} А) защищают УЗО от перегрузки.`;
   } else {
-    explanation = `ОПАСНО: ни вводной автомат (${incomerA} А), ни нижестоящие (${sumDownstreamA} А${phaseDetail}) не ограничивают ток ниже номинала УЗО (${rcdA} А). При перегрузке контакты УЗО расплавятся! Поставьте УЗО ≥ ${minRecommendedRcdA} А.`;
+    explanation = `ОПАСНО: ни вводной автомат (${safeIncomerA} А), ни нижестоящие (${sumDownstreamA} А${phaseDetail}) не ограничивают ток ниже номинала УЗО (${safeRcdA} А). При перегрузке контакты УЗО расплавятся! Поставьте УЗО ≥ ${minRecommendedRcdA} А.`;
   }
 
   return {
@@ -287,6 +349,7 @@ export interface EarthingCheckResult {
   deltaVoltageV: number;
   estimatedResistanceOhm: number;
   maxAllowedForTt300MaOhm: number;
+  measurementInvalid?: boolean;
   status: 'good' | 'acceptable_tt' | 'poor';
   verdict: string;
 }
@@ -296,24 +359,41 @@ export function estimateEarthingByKettle(
   voltageLN: number,
   voltageLPE: number,
 ): EarthingCheckResult {
-  const safeULN = Math.max(100, voltageLN);
-  const safeULPE = Math.max(10, Math.min(safeULN, voltageLPE));
-  const loadR = (230 * 230) / Math.max(100, powerW);
+  const safePower = safeFinite(powerW, 2000, 100, 20000);
+  const safeULN = safeFinite(voltageLN, 230, 100, 300);
+  const rawULPE = safeFinite(voltageLPE, 0, 1, 300);
+  const maxAllowedForTt300MaOhm = 166; // Rа × 0.3 A ≤ 50 V (ГОСТ Р 50571.4.41-2022 п. 411.5.3)
+
+  if (rawULPE > safeULN) {
+    return {
+      loadCurrentA: 0,
+      deltaVoltageV: Number((safeULN - rawULPE).toFixed(1)),
+      estimatedResistanceOhm: 0,
+      maxAllowedForTt300MaOhm,
+      measurementInvalid: true,
+      status: 'poor',
+      verdict:
+        'Некорректный замер: напряжение L–PE выше, чем L–N! Возможно, перепутаны поля ввода либо на нейтрали N есть смещение потенциала. Повторите измерение мультиметром и проверьте вводной ноль.',
+    };
+  }
+
+  const safeULPE = Math.max(10, rawULPE);
+  const loadR = (230 * 230) / safePower;
   const loadCurrentA = safeULPE / loadR;
   const deltaVoltageV = Math.max(0, safeULN - safeULPE);
   const estimatedResistanceOhm = loadCurrentA > 0 ? deltaVoltageV / loadCurrentA : 999;
-
-  // TT rule: Rа × IΔn ≤ 50 V (ГОСТ Р 50571.4.41-2022 п. 411.5.3; for 300 mA S: ≤ 166 Ω), ПУЭ 1.7.103 re-earthing ≤ 30 Ω
-  const maxAllowedForTt300MaOhm = 166; // conservative for 300mA S upstream
 
   let status: EarthingCheckResult['status'] = 'good';
   let verdict =
     'Контур показывает отличное низкое сопротивление (ориентировочно ≤ 10 Ом) — подходит и для повторного заземления ВЛ (ПУЭ 1.7.103 ≤ 30 Ом), и для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3: Rа × IΔn ≤ 50 В).';
 
-  if (estimatedResistanceOhm > 30) {
+  if (estimatedResistanceOhm > maxAllowedForTt300MaOhm) {
+    status = 'poor';
+    verdict = `ОПАСНО: ориентировочное сопротивление (${estimatedResistanceOhm.toFixed(1)} Ом) НЕ проходит даже для схемы TT с УЗО 300 мА S (предел Rа ≤ ${maxAllowedForTt300MaOhm} Ом по ГОСТ Р 50571.4.41-2022 п. 411.5.3). Требуется углубить/расширить контур и сделать проф. замер прибором!`;
+  } else if (estimatedResistanceOhm > 30) {
     status = 'poor';
     verdict =
-      'Сопротивление контура выше ориентира 30 Ом (ПУЭ 1.7.103) — просадка напряжения заметная. Для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3) при УЗО 300 мА S допускается Rа ≤ 166 Ом, но для надёжности и грозозащиты лучше добавить глубинные штыри или проверить соединения.';
+      'Сопротивление контура выше ориентира 30 Ом (ПУЭ 1.7.103) — просадка напряжения заметная. Для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3) при УЗО 300 мА S допустимо Rа ≤ 166 Ом, но для надёжности и грозозащиты лучше добавить глубинные штыри или проверить соединения.';
   } else if (estimatedResistanceOhm > 10) {
     status = 'acceptable_tt';
     verdict =

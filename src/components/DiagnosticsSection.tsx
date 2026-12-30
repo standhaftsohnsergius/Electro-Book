@@ -86,7 +86,7 @@ const SYMPTOMS: SymptomCase[] = [
     steps: [
       'Сначала найдите и устраните причину КЗ дома (часто перегорающая лампа накаливания, неисправный удлинитель или блок питания).',
       'Убедитесь, что в домашнем щите не стоит лишний дублирующий вводной автомат — вместо него должен быть рубильник.',
-      'Для бытовых линий (особенно 1Ф) ставьте кривую B (B10/B16) — при малом ТКЗ шанс селективности выше, но при жёстком КЗ на 3×25 А полную селективность даёт только селективный вводной автомат категории S (напр. S750DR).',
+      'Для бытовых линий (особенно 1Ф) ставьте кривую B (B10/B16) — при малом ТКЗ шанс селективности выше, но при жёстком КЗ на 3×25 А полную селективность даёт только селективный вводной автомат категории применения B (напр. S750DR).',
     ],
     neverDo: 'Не ставьте на столбе автомат завышенного номинала (например C50 на кабель 4–6 мм²) ради «селективности».',
   },
@@ -135,7 +135,7 @@ const SYMPTOMS: SymptomCase[] = [
       'Загрязнение сердечника магнитопровода или пониженное напряжение сети (<195 В).',
     ],
     steps: [
-      'Проверьте маркировку контактора: бесшумные серии имеют встроенный диодный мост (питание AC/DC, напр. ABB ESB, Hager ESC, тихие версии IEK ARMAT).',
+      'Проверьте маркировку контактора: бесшумные серии имеют встроенный диодный мост (питание AC/DC, напр. ABB ESB…N, Hager ESC…S, тихие версии IEK ARMAT).',
       'Для мастер-выключателя в квартире замените гудящий AC-контактор на бесшумную модель AC/DC или перенесите в техпомещение.',
     ],
     neverDo: 'Не пытайтесь разбирать контактор и подпиливать/склеивать магнитопровод — это нарушает тепловой режим катушки.',
@@ -230,12 +230,13 @@ export function DiagnosticsSection() {
     }
   }, [checkedMap]);
 
+  const normalizedSearch = search.trim().toLowerCase();
   const filteredSymptoms = SYMPTOMS.filter(
     (s) =>
-      !search.trim() ||
-      s.symptom.toLowerCase().includes(search.toLowerCase()) ||
-      s.tag.toLowerCase().includes(search.toLowerCase()) ||
-      s.causes.some((c) => c.toLowerCase().includes(search.toLowerCase())),
+      !normalizedSearch ||
+      s.symptom.toLowerCase().includes(normalizedSearch) ||
+      s.tag.toLowerCase().includes(normalizedSearch) ||
+      s.causes.some((c) => c.toLowerCase().includes(normalizedSearch)),
   );
 
   const currentSymptom =
@@ -269,8 +270,9 @@ export function DiagnosticsSection() {
     }
   };
 
-  const daysSinceRcdTest = lastRcdTestIso
-    ? Math.max(0, Math.floor((nowMs - new Date(lastRcdTestIso).getTime()) / (1000 * 60 * 60 * 24)))
+  const parsedLastTestMs = lastRcdTestIso ? new Date(lastRcdTestIso).getTime() : NaN;
+  const daysSinceRcdTest = Number.isFinite(parsedLastTestMs)
+    ? Math.max(0, Math.floor((nowMs - parsedLastTestMs) / (1000 * 60 * 60 * 24)))
     : null;
 
   return (
@@ -318,32 +320,38 @@ export function DiagnosticsSection() {
 
         <div className="kb-layout" style={{ gridTemplateColumns: 'minmax(260px, 340px) minmax(0, 1fr)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {filteredSymptoms.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={`symptom-card ${currentSymptom.id === s.id ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedSymptomId(s.id);
-                  if (window.innerWidth <= 1040 && typeof detailRef.current?.scrollIntoView === 'function') {
-                    window.requestAnimationFrame(() => {
-                      detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    });
-                  }
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span
-                    className={`badge ${
-                      s.severity === 'danger' ? 'badge-danger' : s.severity === 'warn' ? 'badge-warn' : 'badge-steel'
-                    }`}
-                  >
-                    {s.tag}
-                  </span>
-                </div>
-                <strong style={{ fontSize: '0.89rem', lineHeight: 1.3 }}>{s.symptom}</strong>
-              </button>
-            ))}
+            {filteredSymptoms.length === 0 ? (
+              <div className="callout info">
+                <div>По запросу «{search}» симптомы не найдены.</div>
+              </div>
+            ) : (
+              filteredSymptoms.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`symptom-card ${currentSymptom.id === s.id ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedSymptomId(s.id);
+                    if (window.innerWidth <= 1040 && typeof detailRef.current?.scrollIntoView === 'function') {
+                      window.requestAnimationFrame(() => {
+                        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      });
+                    }
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span
+                      className={`badge ${
+                        s.severity === 'danger' ? 'badge-danger' : s.severity === 'warn' ? 'badge-warn' : 'badge-steel'
+                      }`}
+                    >
+                      {s.tag}
+                    </span>
+                  </div>
+                  <strong style={{ fontSize: '0.89rem', lineHeight: 1.3 }}>{s.symptom}</strong>
+                </button>
+              ))
+            )}
           </div>
 
           <div

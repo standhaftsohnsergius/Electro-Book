@@ -277,6 +277,7 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
   // 4b. Comprehensive phase consistency checks (1Ф shields, RCBOs, RCDs)
   if (shield.phases === 1) {
     for (const mod of shield.modules) {
+      if (mod.kind === 'cross_module' && mod.crossMode === 'neutrals') continue;
       if (mod.phase === 'L2' || mod.phase === 'L3' || mod.phase === '3P' || mod.poles >= 3) {
         findings.push({
           id: `single-phase-mismatch-${mod.id}`,
