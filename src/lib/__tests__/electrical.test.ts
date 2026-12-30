@@ -86,11 +86,45 @@ describe('electricalCalc', () => {
   it('estimates earthing resistance from kettle voltage drop test', () => {
     const good = estimateEarthingByKettle(2000, 230, 222);
     expect(good.status).toBe('good');
-    expect(good.estimatedResistanceOhm).toBeLessThan(5);
+    expect(good.estimatedResistanceOhm).toBe(1);
 
-    const poor = estimateEarthingByKettle(2000, 230, 90);
+    const tooLow = estimateEarthingByKettle(2000, 230, 227);
+    expect(tooLow.status).toBe('acceptable_tt');
+    expect(tooLow.estimatedResistanceOhm).toBeLessThan(1);
+    expect(tooLow.verdict).toContain('1 Ом');
+
+    const acceptable = estimateEarthingByKettle(2000, 230, 90);
+    expect(acceptable.status).toBe('acceptable_tt');
+    expect(acceptable.estimatedResistanceOhm).toBeGreaterThan(30);
+    expect(acceptable.estimatedResistanceOhm).toBeLessThanOrEqual(166);
+
+    const poor = estimateEarthingByKettle(2000, 230, 25);
     expect(poor.status).toBe('poor');
-    expect(poor.estimatedResistanceOhm).toBeGreaterThan(30);
+    expect(poor.estimatedResistanceOhm).toBeGreaterThan(166);
+
+    const veryPoor = estimateEarthingByKettle(2000, 230, 5);
+    expect(veryPoor.status).toBe('poor');
+    expect(veryPoor.estimatedResistanceOhm).toBeGreaterThan(1000);
+  });
+
+  it('enforces Al 16 mm² minimum, rejects 0.5 mm wire for power, and evaluates 4P RCD with 3P load', () => {
+    const alRes = calculateCableAndBreaker({
+      powerKw: 15,
+      phases: 3,
+      material: 'al',
+      lengthM: 15,
+      cosPhi: 0.95,
+      maxDropPct: 3,
+      mounting: 'concealed',
+    });
+    expect(alRes.recommendedSection).toBeGreaterThanOrEqual(16);
+
+    expect(checkWireDiameter(0.5, 1.5).maxSafeBreakerA).toBe(0);
+
+    const rcd4p = evaluateRcdProtection(40, 40, [16, 16, 16], 30, '4P', ['L1', 'L2', 'L3']);
+    expect(rcd4p.isProtected).toBe(true);
+    const rcd4pSinglePhase = evaluateRcdProtection(63, 40, [25, 25], 30, '4P', ['L1', 'L1']);
+    expect(rcd4pSinglePhase.isProtected).toBe(false);
   });
 });
 

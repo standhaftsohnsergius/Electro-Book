@@ -19,6 +19,7 @@ function inferRoomLabel(mod: DinModule): string {
   if (/улиц|террас|ворот/.test(s)) return 'Улица';
   if (/верстак|станк|мастерск/.test(s)) return 'Мастерская';
   if (/роутер|кот[её]л|автоматик|опс|умн/.test(s)) return 'Щитовая / Техзона';
+  if (mod.kind === 'smart_relay') return 'Щитовая / Техзона';
   if (/1 этаж/.test(s)) return '1 этаж';
   if (/2 этаж|комнат/.test(s)) return '2 этаж / Комнаты';
   if (
@@ -31,10 +32,10 @@ function inferRoomLabel(mod: DinModule): string {
   return '—';
 }
 
-function formatDoorCable(mod: DinModule, shield: ShieldConfig, isMeteringIncomer: boolean): string {
+function formatDoorCable(mod: DinModule, isMeteringIncomer: boolean): string {
   if (!mod.cableSection) return '—';
   if (mod.supplyVoltage === 12 || mod.supplyVoltage === 24) return `2×${mod.cableSection} мм²`;
-  if (isMeteringIncomer && shield.earthing === 'TN-C-S' && mod.poles === 3) return `4×${mod.cableSection} мм²`;
+  if (isMeteringIncomer && mod.poles === 3) return `4×${mod.cableSection} мм²`;
   return `${mod.poles >= 3 ? '5' : '3'}×${mod.cableSection} мм²`;
 }
 
@@ -45,6 +46,14 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
   );
   const neutralCrossSlots = getNeutralCrossSlots(shield);
   const isMetering = (shield.purpose ?? (shield.id === 'preset-pole-3f-15kw' ? 'metering' : 'distribution')) === 'metering';
+  const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
+  const enclosureBusCodes = new Map<string, string>();
+  let encIdx = 1;
+  for (const r of groupRcds) {
+    if (!neutralCrossSlots.has(r.id)) {
+      enclosureBusCodes.set(r.id, `N${encIdx++}`);
+    }
+  }
 
   const orderedModules = [...shield.modules].sort((a, b) => a.railIndex - b.railIndex);
 
@@ -71,7 +80,7 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
               Сеть: <strong>{shield.phases === 3 ? '3Ф 400/230 В' : '1Ф 230 В'}</strong> · Ввод:{' '}
               <strong>{shield.incomerCurve}{shield.incomerRating}</strong> · Заземление:{' '}
               <strong>{shield.earthing}</strong> · Тип:{' '}
-              <strong>{shield.purpose === 'metering' ? 'ЩУ' : 'ЩР'}</strong>
+              <strong>{isMetering ? 'ЩУ' : 'ЩР'}</strong>
             </div>
           </div>
           <div style={{ textAlign: 'right', fontSize: '0.76rem' }} className="mono">
@@ -100,7 +109,9 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
               {orderedModules.map((mod, idx) => {
                 const parent = mod.parentRcdId ? rcdMap.get(mod.parentRcdId) : undefined;
                 const ownSlot = mod.kind === 'rcd' ? neutralCrossSlots.get(mod.id) : undefined;
+                const ownBusCode = mod.kind === 'rcd' ? enclosureBusCodes.get(mod.id) : undefined;
                 const parentSlot = parent ? neutralCrossSlots.get(parent.id) : undefined;
+                const parentBusCode = parent ? enclosureBusCodes.get(parent.id) : undefined;
                 const isMeteringIncomer =
                   isMetering &&
                   mod.kind === 'mcb' &&
@@ -108,9 +119,15 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
 
                 let groupCell = '—';
                 if (parent) {
-                  groupCell = parentSlot ? `${parent.label} · N${parentSlot.slotIndex} (4×N)` : parent.label;
+                  groupCell = parentSlot
+                    ? `${parent.label} · N${parentSlot.slotIndex} (4×N)`
+                    : parentBusCode
+                      ? `${parent.label} · ${parentBusCode}`
+                      : parent.label;
                 } else if (ownSlot) {
                   groupCell = `Шина N${ownSlot.slotIndex} (4×N)`;
+                } else if (ownBusCode) {
+                  groupCell = `Шина ${ownBusCode} (изол.)`;
                 } else if (mod.kind === 'cross_module' && mod.crossMode === 'neutrals') {
                   const mapped: string[] = [];
                   for (const [rcdId, s] of neutralCrossSlots.entries()) {
@@ -144,7 +161,7 @@ export function DoorSchedule({ shield, analysis }: DoorScheduleProps) {
                     </td>
                     <td style={{ fontSize: '0.76rem' }}>{groupCell}</td>
                     <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                      {formatDoorCable(mod, shield, isMeteringIncomer)}
+                      {formatDoorCable(mod, isMeteringIncomer)}
                     </td>
                     <td style={{ fontSize: '0.8rem' }}>{inferRoomLabel(mod)}</td>
                     <td><strong>{mod.label}</strong></td>

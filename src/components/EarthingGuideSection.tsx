@@ -78,8 +78,8 @@ function ScenarioSvg({ scenarioId }: { scenarioId: EarthingScenarioId }) {
           <rect x="0" y="0" width="256" height="82" rx="9" fill="#fef2f2" stroke="#dc2626" strokeWidth="2" />
           <text x="14" y="22" fontSize="11" fontWeight="800" fill="#991b1b">✕ ЗАПРЕЩЕНО: на трубы</text>
           <rect x="24" y="40" width="60" height="14" rx="4" fill="#94a3b8" />
-          <line x1="54" y1="30" x2="54" y2="70" stroke="#dc2626" strokeWidth="3" />
-          <line x1="36" y1="32" x2="72" y2="68" stroke="#dc2626" strokeWidth="3" />
+          <line x1="36" y1="30" x2="72" y2="66" stroke="#dc2626" strokeWidth="3" />
+          <line x1="72" y1="30" x2="36" y2="66" stroke="#dc2626" strokeWidth="3" />
           <text x="98" y="45" fontSize="9.2" fontWeight="700" fill="#991b1b">Вода / отопление / газ</text>
           <text x="98" y="59" fontSize="8.8" fill="#7f1d1d">У соседей пластиковые</text>
           <text x="98" y="71" fontSize="8.8" fill="#7f1d1d">вставки — убьёт током!</text>
@@ -129,7 +129,7 @@ function ScenarioSvg({ scenarioId }: { scenarioId: EarthingScenarioId }) {
         <text x="683" y="83" textAnchor="middle" fontSize="9.8" fill="#15803d" fontWeight="700">сразу сработает УЗО (≤30/10 мА)</text>
 
         <rect x="565" y="110" width="236" height="68" rx="9" fill="#ecfdf5" stroke="#15803d" strokeWidth="2" />
-        <text x="683" y="132" textAnchor="middle" fontSize="10.6" fontWeight="800" fill="#166534">ДСУП (ГОСТ 50571.7.701)</text>
+        <text x="683" y="132" textAnchor="middle" fontSize="10.2" fontWeight="800" fill="#166534">ДСУП (ГОСТ Р 50571.7.701-2024)</text>
         <text x="683" y="150" textAnchor="middle" fontSize="9.3" fill="#166534">≥2,5/4 мм² Cu: ванна + трубы +</text>
         <text x="683" y="164" textAnchor="middle" fontSize="9.3" fill="#166534">полотенцесушитель + инсталляция → PE</text>
       </svg>

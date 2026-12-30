@@ -1,7 +1,7 @@
 export function CrimpingGuideDiagram() {
   return (
     <div className="diagram-svg-wrap">
-      <svg viewBox="0 0 820 330" width="820" height="330" role="img" aria-label="Схема правильного и неправильного обжима НШВИ и гильз ГМЛ">
+      <svg viewBox="0 0 820 330" role="img" aria-label="Схема правильного и неправильного обжима НШВИ и гильз ГМЛ">
         {/* Title */}
         <text x="20" y="26" fontFamily="JetBrains Mono, monospace" fontSize="13" fontWeight="700" fill="#1e2d3d">
           НШВИ / НШВИ(2) НА МНОГОПРОВОЛОЧНЫЙ ПРОВОД ПуГВ (ПВ-3)

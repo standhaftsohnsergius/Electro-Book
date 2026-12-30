@@ -40,8 +40,15 @@ export function calculateBackupPower(input: BackupPowerInput): BackupPowerResult
     input.phases === 3
       ? (safeLoad * 1000) / (Math.sqrt(3) * voltage * powerFactor)
       : (safeLoad * 1000) / (voltage * powerFactor);
+  const generatorRatedA =
+    input.mode === 'generator'
+      ? input.phases === 3
+        ? (recommendedGeneratorKva * 1000) / (Math.sqrt(3) * voltage)
+        : (recommendedGeneratorKva * 1000) / voltage
+      : loadA;
 
-  const switchBasisA = Math.max(safeIncomer, loadA);
+  const sizingA = Math.max(loadA, generatorRatedA);
+  const switchBasisA = Math.max(safeIncomer, sizingA);
   const recommendedSwitchA =
     [40, 63, 80, 100, 125].find((r) => r >= switchBasisA) ?? Math.ceil(switchBasisA / 25) * 25;
 
@@ -52,17 +59,30 @@ export function calculateBackupPower(input: BackupPowerInput): BackupPowerResult
   const requiredBatteryAh = Math.round(requiredBatteryWh / input.batteryVoltage);
   const dcCurrentA = Math.round((safeLoad * 1000) / eff / input.batteryVoltage);
 
+  // ГОСТ Р 50571.5.52 табл. B.52.2 / B.52.4 (скрыто, B2): 3Ф имеет меньшие пределы на 10 мм² (46 А) и 16 мм² (62 А)
   const backupCableCuMm2 =
-    loadA <= 16 ? 2.5 : loadA <= 25 ? 4 : loadA <= 32 ? 6 : loadA <= 50 ? 10 : loadA <= 63 ? 16 : 25;
+    input.phases === 3
+      ? sizingA <= 16 ? 2.5 : sizingA <= 25 ? 4 : sizingA <= 32 ? 6 : sizingA <= 46 ? 10 : sizingA <= 62 ? 16 : 25
+      : sizingA <= 16 ? 2.5 : sizingA <= 25 ? 4 : sizingA <= 32 ? 6 : sizingA <= 50 ? 10 : sizingA <= 63 ? 16 : 25;
 
   const notes = [
     `Перекидной рубильник «I – 0 – II» ставьте строго ${switchPoles}P (с разрывом рабочего нуля N!) номиналом не ниже ${recommendedSwitchA} А.`,
     'Запрещено подключать генератор через «вилка-вилка» в розетку — это смертельно опасно для электриков на линии!',
     'Для фазозависимого газового котла требуется сквозная нейтраль (у ИБП) либо корректное заземление одного вывода генератора согласно паспорту котла.',
   ];
-  if (loadA > 80) {
+  if (input.mode === 'generator' && input.phases === 3) {
     notes.push(
-      `ВНИМАНИЕ: расчётный ток резерва ${loadA.toFixed(1)} А превышает 80 А — разделите линии или используйте 3-фазный ввод/генератор (сечение ввода подбирайте по проекту >25 мм² Cu).`,
+      '3-фазный генератор даёт не более 1/3 мощности на фазу (допустимый перекос ≤ 20–25%). Для дома с 1Ф нагрузками часто практичнее 1Ф-генератор с питанием критичных групп.',
+    );
+  }
+  if (input.hasPumpOrFridge && safeLoad <= 1.5) {
+    notes.push(
+      'Пусковой ток погружного насоса/компрессора достигает 3–6× от номинала — если на резерве работает один мощный насос, закладывайте запас выше ×1,55.',
+    );
+  }
+  if (sizingA > 80) {
+    notes.push(
+      `ВНИМАНИЕ: расчётный ток резерва ${sizingA.toFixed(1)} А превышает 80 А — разделите линии или используйте 3-фазный ввод/генератор (сечение ввода подбирайте по проекту >25 мм² Cu).`,
     );
   }
   if (input.mode === 'ups' && dcCurrentA > 150) {
@@ -117,7 +137,8 @@ export function calculateUnderfloorHeating(input: FloorHeatingInput): FloorHeati
   const heatedAreaM2 = Number((safeFinite(input.totalAreaM2, 10, 0.5, 200) * freeFraction).toFixed(1));
   const totalPowerW = Math.round(heatedAreaM2 * safeFinite(input.specificPowerWm2, 150, 50, 300));
   const currentA = Number((totalPowerW / 230).toFixed(2));
-  const recommendedBreakerA = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100].find((b) => b >= currentA) ?? 100;
+  const recommendedBreakerA =
+    [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100].find((b) => b >= currentA) ?? Math.ceil(currentA / 25) * 25;
   const recommendedCableMm2 =
     recommendedBreakerA <= 10
       ? 1.5
@@ -132,7 +153,8 @@ export function calculateUnderfloorHeating(input: FloorHeatingInput): FloorHeati
               : recommendedBreakerA <= 63
                 ? 16
                 : 25;
-  const recommendedContactorA = [25, 40, 63, 100].find((c) => c >= currentA * 1.15) ?? 100;
+  const recommendedContactorA =
+    [25, 40, 63, 100].find((c) => c >= currentA * 1.15) ?? Math.ceil((currentA * 1.15) / 25) * 25;
   const needsContactor = totalPowerW > 3200 || currentA > 14;
   const exceedsSingleCircuit = currentA > 32;
 
@@ -245,7 +267,7 @@ export function calculateEvCharger(input: EvChargerInput): EvChargerResult {
     headroomOk,
     dlmRecommended,
     rcdRecommendation:
-      'По ГОСТ Р 50571.7.722-2017 (п. 722.531.2) и ГОСТ IEC 61851-1 требуется индивидуальная линия и либо УДТ типа B (30 мА), либо УДТ типа A/F (30 мА) + встроенный в зарядную станцию датчик утечки постоянной составляющей RDC-DD 6 мА DC (IEC 62955).',
+      'По ГОСТ Р 50571.7.722-2017 (п. 722.531.2, Кс = 1,0 — длительная полная нагрузка) и ГОСТ IEC 61851-1 требуется индивидуальная линия и УДТ типа B (30 мА), либо типа A/F (30 мА) + встроенный в зарядку датчик RDC-DD 6 мА DC (IEC 62955). Для 22 кВт (32 А 3Ф) лучше закладывать кабель 10 мм² Cu и тепловой зазор рядом с автоматом.',
   };
 }
 
@@ -268,13 +290,14 @@ export interface StabilizerResult {
 }
 
 export function calculateStabilizer(input: StabilizerInput): StabilizerResult {
-  const safeMinU = safeFinite(input.minInputVoltageV, 170, 110, 230);
-  // ГОСТ 29322-2014 nominal is 230 V; derate proportionally below 230 V
-  const deratingFactor = Number(Math.max(0.45, safeMinU / 230).toFixed(2));
-  const cosPhiUsed = input.loadKind === 'workshop' ? 0.85 : 0.8;
+  const safeMinU = safeFinite(input.minInputVoltageV, 170, 90, 230);
+  // ГОСТ 29322-2014 nominal is 230 V; derate proportionally below 230 V down to 90 V
+  const deratingFactor = Number(Math.max(0.35, safeMinU / 230).toFixed(2));
+  // Active-PFC electronics (~0.90), home boilers/fridges (~0.85), workshop tools/motors (~0.78)
+  const cosPhiUsed = input.loadKind === 'electronics' ? 0.9 : input.loadKind === 'boiler_fridge' ? 0.85 : 0.78;
   const surgeFactor = input.hasMotorSurge ? 1.5 : 1.0;
   const reserveFactor = 1.25;
-  const loadVa = safeFinite(input.totalLoadW, 1000, 200, 50000) / cosPhiUsed;
+  const loadVa = safeFinite(input.totalLoadW, 1000, 50, 50000) / cosPhiUsed;
 
   const recommendedVa = Math.round((loadVa * surgeFactor * reserveFactor) / deratingFactor);
   const stdKva = [1, 1.5, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30];
@@ -353,9 +376,9 @@ export function calculateShortCircuit(input: ShortCircuitInput): ShortCircuitRes
 
   let recommendation = 'Автоматы B, C и D отключатся мгновенно (электромагнитный расцепитель).';
   if (!curveBOk) {
-    recommendation = 'КРИТИЧНО: тока КЗ недостаточно даже для автомата B! Увеличьте сечение линии, проверьте вводной стояк или снизьте номинал автомата + обязательно используйте УЗО.';
+    recommendation = 'КРИТИЧНО: тока КЗ недостаточно даже для автомата B! Увеличьте сечение линии, проверьте вводные клеммы/стояк или снизьте номинал автомата. Важно: УЗО НЕ защищает от металлического КЗ L–N (только от утечки/замыкания L–PE)!';
   } else if (!curveCOk) {
-    recommendation = 'Для этой линии НЕЛЬЗЯ ставить характеристику C — ставьте строго автомат кривой B (и УЗО)!';
+    recommendation = 'Для этой линии НЕЛЬЗЯ ставить характеристику C — ставьте строго автомат кривой B!';
   } else if (!curveDOk) {
     recommendation = 'Подходят кривые B и C (для бытового щита оптимальна B в старых сетях и C в новых).';
   }
@@ -412,7 +435,7 @@ export function calculateConduitFill(entries: ConduitCableEntry[]): {
     const cnt = safeFinite(e.count, 0, 0, 200);
     if (cnt > 0) {
       const lower = e.label.toLowerCase();
-      if (lower.includes('utp') || lower.includes('ftp') || lower.includes('витая')) hasLowVoltage = true;
+      if (/utp|ftp|витая|cat5|cat6|rs-?485|кпсэ|кспв|12\s*в|24\s*в|слаботоч/.test(lower)) hasLowVoltage = true;
       else hasPower = true;
     }
     const r = safeFinite(e.outerDiameterMm, 5, 0.5, 100) / 2;
@@ -440,12 +463,17 @@ export function calculateConduitFill(entries: ConduitCableEntry[]): {
   }
 
   const best = options.find((o) => o.fitsRule40);
+  const hasMixedVoltage = hasPower && hasLowVoltage;
   return {
     totalCableAreaMm2: Number(totalCableAreaMm2.toFixed(1)),
     options,
-    hasValidOption: Boolean(best),
-    hasMixedVoltage: hasPower && hasLowVoltage,
-    recommendedName: best ? best.name : 'Нужен отдельный лоток / разнести на 2 гофры',
+    hasValidOption: Boolean(best) && !hasMixedVoltage,
+    hasMixedVoltage,
+    recommendedName: hasMixedVoltage
+      ? 'Разделите на 2 отдельные трассы (или кабель-канал с перегородкой)'
+      : best
+        ? best.name
+        : 'Нужен отдельный лоток / разнести на 2 гофры',
   };
 }
 

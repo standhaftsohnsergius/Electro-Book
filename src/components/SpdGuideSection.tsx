@@ -157,7 +157,7 @@ export function SpdGuideSection({ onOpenEarthing }: SpdGuideSectionProps) {
         <div className="callout warn" style={{ marginBottom: 12 }}>
           <AlertTriangle size={18} className="callout-icon" />
           <div>
-            <strong>Главная путаница новичков:</strong> при длительном обрыве нуля (300–380 В на секунды или минуты)
+            <strong>Главная путаница новичков:</strong> при длительном обрыве нуля (300–400 В на секунды или минуты)
             варисторный УЗИП перегревается и уходит в короткое замыкание / пожар, если не отработали терморасцепитель и вставка{' '}
             <code>gG</code>. От обрыва нуля защищает <strong>реле напряжения (РН)</strong>, а от грозового импульса —{' '}
             <strong>УЗИП</strong>. В грамотном частном щите они стоят в паре.

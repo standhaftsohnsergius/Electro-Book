@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SHIELD_PRESETS } from '../../data/shieldPresets';
 import { isChallengeSolved, WIRING_CHALLENGES } from '../../data/wiringChallenges';
-import { analyzeShield, getNeutralCrossSlots } from '../shieldEngine';
+import { analyzeShield, getNeutralCrossSlots, isClass1Spd } from '../shieldEngine';
 import { decodeShieldFromShareParam, encodeShieldToShareParam, validateAndNormalizeShield } from '../shieldStorage';
 import {
   generateAutoWiring,
@@ -109,7 +109,7 @@ describe('wiringEngine graph validator', () => {
 
   it('detects L1-L2, L-N, and L-PE shorts', () => {
     const shorted = withWires(base3p, [
-      { id: 'p1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 6 },
+      { id: 'p1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 10 },
       { id: 'p2', from: { nodeId: SYS_PE, terminalId: 'PE' }, to: { nodeId: SYS_N_MAIN, terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
       { id: 'w1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: SYS_INCOMER, terminalId: 'L2' }, conductor: 'L1', sectionMm2: 6 },
       { id: 'w2', from: { nodeId: SYS_INCOMER, terminalId: 'L3' }, to: { nodeId: SYS_N_MAIN, terminalId: 'N' }, conductor: 'L3', sectionMm2: 6 },
@@ -124,7 +124,7 @@ describe('wiringEngine graph validator', () => {
 
   it('detects RCD neutral mixing, N_main bypass, and N-PE faults in both TT and TN-C-S', () => {
     const mixAndBypass = withWires(base3p, [
-      { id: 'w1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 6 },
+      { id: 'w1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 10 },
       { id: 'w2', from: { nodeId: SYS_PE, terminalId: 'PE' }, to: { nodeId: SYS_N_MAIN, terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
       { id: 'w3', from: { nodeId: rcdNBusId('rcd1'), terminalId: 'N' }, to: { nodeId: rcdNBusId('rcd2'), terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
       { id: 'w4', from: { nodeId: SYS_N_MAIN, terminalId: 'N' }, to: { nodeId: rcdNBusId('rcd1'), terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
@@ -148,7 +148,7 @@ describe('wiringEngine graph validator', () => {
 
   it('detects RCD zone mismatch on 2P MCB, overcrowded clamp, and undersized feeder jumper', () => {
     const faulty = withWires(base3p, [
-      { id: 'p1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 6 },
+      { id: 'p1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 10 },
       { id: 'p2', from: { nodeId: SYS_PE, terminalId: 'PE' }, to: { nodeId: SYS_N_MAIN, terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
       // Undersized 1.5 mm² feeder on 25A incomer
       { id: 'f1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: 'sw', terminalId: 'L1_in' }, conductor: 'L1', sectionMm2: 1.5 },
@@ -182,7 +182,7 @@ describe('wiringEngine graph validator', () => {
     const withDangling = {
       ...home,
       wires: [
-        { id: 'ok1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 6 },
+        { id: 'ok1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 10 },
         { id: 'bad1', from: { nodeId: 'missing-node', terminalId: 'L_in' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'L1', sectionMm2: 6 },
       ],
     };
@@ -364,4 +364,246 @@ describe('4xN neutral cross-module', () => {
     expect(audit11.findings.some((f) => f.id.startsWith('cross-n-holes-test-cm-n-h-rcd-l1'))).toBe(false);
   });
 });
+
+describe('4-block GOST/PUE overhaul regressions', () => {
+  it('supports TN-S preset cleanly and catches N-PE re-bond faults', () => {
+    const apt = SHIELD_PRESETS.find((p) => p.id === 'preset-apt-1f-40a')!;
+    expect(apt.earthing).toBe('TN-S');
+    const wires = generateAutoWiring(apt);
+    const wired = withWires(apt, wires);
+    const val = validateWiring(wired);
+    expect(val.errorCount).toBe(0);
+    expect(val.warningCount).toBe(0);
+    expect(simulateLiveWiring(wired).trippedCount).toBe(0);
+
+    const rebonded = withWires(wired, [
+      ...wires,
+      { id: 'bad-tns-rebond', from: { nodeId: SYS_N_MAIN, terminalId: 'N' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'N', sectionMm2: 6 },
+    ]);
+    expect(validateWiring(rebonded).findings.some((f) => f.id.startsWith('wire-n-pe-fault-'))).toBe(true);
+  });
+
+  it('enforces PEN >= 10 mm² and forbids switching PEN through load_switch', () => {
+    const s: ShieldConfig = {
+      id: 'pen-test',
+      name: 'PEN test',
+      description: '',
+      phases: 3,
+      earthing: 'TN-C-S',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН 63А', phase: '3P', poles: 4, modules: 4, ratedCurrent: 63 },
+      ],
+      wires: [
+        { id: 'pen-thin', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 6 },
+        { id: 'pen-sw', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: 'sw', terminalId: 'N_in' }, conductor: 'PEN', sectionMm2: 10 },
+      ],
+    };
+    const res = validateWiring(s);
+    expect(res.findings.some((f) => f.id === 'wire-pen-undersized-pen-thin')).toBe(true);
+    expect(res.findings.some((f) => f.id === 'wire-pen-switched-sw')).toBe(true);
+  });
+
+  it('distinguishes Class I/I+II SPD from Class II SPD, wires pole SPD before selective RCD, and flags SPD after RCD', () => {
+    expect(isClass1Spd('УЗИП класс I+II')).toBe(true);
+    expect(isClass1Spd('УЗИП T1+T2')).toBe(true);
+    expect(isClass1Spd('УЗИП B+C')).toBe(true);
+    expect(isClass1Spd('УЗИП класс II')).toBe(false);
+    expect(isClass1Spd('УЗИП II')).toBe(false);
+    expect(isClass1Spd('УЗИП T2')).toBe(false);
+
+    const pole = SHIELD_PRESETS.find((p) => p.id === 'preset-pole-3f-15kw')!;
+    const poleWires = generateAutoWiring(pole);
+    const poleWired = withWires(pole, poleWires);
+    const poleVal = validateWiring(poleWired);
+    expect(poleVal.errorCount).toBe(0);
+    expect(poleVal.warningCount).toBe(0);
+    const spdPeWire = poleWires.find((w) => w.conductor === 'PE' && (w.from.nodeId.includes('spd') || w.to.nodeId.includes('spd')));
+    expect(spdPeWire?.sectionMm2).toBeGreaterThanOrEqual(16);
+
+    const class2Shield: ShieldConfig = {
+      id: 'spd-t2-test',
+      name: 'SPD II test',
+      description: '',
+      phases: 1,
+      earthing: 'TN-C-S',
+      incomerRating: 25,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40 },
+        { id: 'spd2', kind: 'spd', railIndex: 0, label: 'УЗИП II', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40 },
+        { id: 'rcd', kind: 'rcd', railIndex: 0, label: 'УЗО 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30 },
+      ],
+    };
+    const c2Wires = generateAutoWiring(class2Shield);
+    const c2Pe = c2Wires.find((w) => w.conductor === 'PE' && (w.from.nodeId === 'spd2' || w.to.nodeId === 'spd2'));
+    expect(c2Pe?.sectionMm2).toBe(6);
+
+    // Wiring SPD downstream of RCD triggers wire-spd-after-rcd error
+    const spdAfterRcd: ShieldConfig = {
+      ...class2Shield,
+      wires: [
+        { id: 'p1', from: { nodeId: SYS_INCOMER, terminalId: 'PEN' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PEN', sectionMm2: 10 },
+        { id: 'p2', from: { nodeId: SYS_PE, terminalId: 'PE' }, to: { nodeId: SYS_N_MAIN, terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
+        { id: 'l1', from: { nodeId: SYS_INCOMER, terminalId: 'L1' }, to: { nodeId: 'sw', terminalId: 'L1_in' }, conductor: 'L1', sectionMm2: 6 },
+        { id: 'l2', from: { nodeId: 'sw', terminalId: 'L1_out' }, to: { nodeId: 'rcd', terminalId: 'L_in' }, conductor: 'L1', sectionMm2: 6 },
+        { id: 'n1', from: { nodeId: SYS_N_MAIN, terminalId: 'N' }, to: { nodeId: 'rcd', terminalId: 'N_in' }, conductor: 'N', sectionMm2: 6 },
+        { id: 'badL', from: { nodeId: 'rcd', terminalId: 'L_out' }, to: { nodeId: 'spd2', terminalId: 'L' }, conductor: 'L1', sectionMm2: 6 },
+        { id: 'badN', from: { nodeId: rcdNBusId('rcd'), terminalId: 'N' }, to: { nodeId: 'spd2', terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
+        { id: 'badPE', from: { nodeId: 'spd2', terminalId: 'PE' }, to: { nodeId: SYS_PE, terminalId: 'PE' }, conductor: 'PE', sectionMm2: 6 },
+      ],
+    };
+    expect(validateWiring(spdAfterRcd).findings.some((f) => f.id.startsWith('wire-spd-after-rcd-'))).toBe(true);
+  });
+
+  it('isolates selective RCD neutral zone (N_sRcd:) in validateWiring and simulateLiveWiring', () => {
+    const s: ShieldConfig = {
+      id: 'sel-rcd-test',
+      name: 'Selective RCD test',
+      description: '',
+      phases: 1,
+      earthing: 'TT',
+      incomerRating: 32,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40 },
+        { id: 'sRcd', kind: 'rcd', railIndex: 0, label: 'УЗО S 100мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A-S', rcdLeakageMa: 100 },
+        { id: 'gRcd', kind: 'rcd', railIndex: 0, label: 'УЗО 30мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30 },
+        { id: 'm1', kind: 'mcb', railIndex: 0, label: 'Розетки', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', parentRcdId: 'gRcd' },
+      ],
+    };
+    const goodWires = generateAutoWiring(s);
+    const badWires: ShieldWire[] = [
+      ...goodWires,
+      { id: 'bypass-s', from: { nodeId: 'sRcd', terminalId: 'N_out' }, to: { nodeId: SYS_INCOMER, terminalId: 'N' }, conductor: 'N', sectionMm2: 6 },
+    ];
+    const sim = simulateLiveWiring(withWires(s, badWires));
+    expect(sim.moduleStates.get('sRcd')?.status).toBe('tripped_rcd');
+  });
+
+  it('prevents trivial exploits in Challenge #2 (delete N) and Challenge #5 (comb thin wire)', () => {
+    const ch2 = WIRING_CHALLENGES.find((c) => c.id === 'ch-2-2p-n-bypass')!;
+    const s2 = ch2.buildShield();
+    const s2NoN = withWires(
+      s2,
+      (s2.wires ?? []).filter((w) => w.conductor !== 'N'),
+    );
+    expect(isChallengeSolved(s2NoN, validateWiring(s2NoN), simulateLiveWiring(s2NoN))).toBe(false);
+
+    const ch5 = WIRING_CHALLENGES.find((c) => c.id === 'ch-5-spd-thin')!;
+    const s5 = ch5.buildShield();
+    const s5Comb = withWires(
+      s5,
+      (s5.wires ?? []).map((w) => (w.conductor === 'PE' ? { ...w, style: 'comb' as const, sectionMm2: 1.5 } : w)),
+    );
+    expect(validateWiring(s5Comb).errorCount).toBeGreaterThan(0);
+    expect(isChallengeSolved(s5Comb, validateWiring(s5Comb), simulateLiveWiring(s5Comb))).toBe(false);
+  });
+
+  it('scopes 30 mA leak test, suppresses overvoltage_trip when VR lacks N, and auto-wires DC PSU + 24V MCB', () => {
+    const s: ShieldConfig = {
+      id: 'sim-edge-test',
+      name: 'Sim edge test',
+      description: '',
+      phases: 1,
+      earthing: 'TN-S',
+      incomerRating: 40,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 18,
+      modules: [
+        { id: 'sw', kind: 'load_switch', railIndex: 0, label: 'ВН 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40 },
+        { id: 'vr', kind: 'voltage_relay', railIndex: 0, label: 'РН 63А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 63 },
+        { id: 'fire', kind: 'rcbo', railIndex: 0, label: 'АВДТ 300мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 25, curve: 'C', rcdType: 'A-S', rcdLeakageMa: 300 },
+        { id: 'rcd', kind: 'rcd', railIndex: 0, label: 'УЗО 30мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30 },
+        { id: 'mOff', kind: 'mcb', railIndex: 0, label: 'Выключенный', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', parentRcdId: 'rcd', enabled: false },
+        { id: 'psu', kind: 'dc_psu', railIndex: 0, label: 'БП 24В', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 6, dcOutputVolts: 24, dcOutputWatts: 100 },
+        { id: 'dcMcb', kind: 'mcb', railIndex: 0, label: 'LED 24В', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 4, curve: 'B', supplyVoltage: 24 },
+      ],
+    };
+    const wired = withWires(s, generateAutoWiring(s));
+    expect(validateWiring(wired).errorCount).toBe(0);
+    expect(simulateLiveWiring(wired).trippedCount).toBe(0);
+
+    // 30 mA leak on OFF MCB does not trip RCD, and on 300 mA RCBO does not trip fire RCBO
+    const leakOff = simulateLiveWiring(wired, { leakTestModuleId: 'mOff' });
+    expect(leakOff.moduleStates.get('rcd')?.status).not.toBe('tripped_rcd');
+    const leakFire = simulateLiveWiring(wired, { leakTestModuleId: 'fire' });
+    expect(leakFire.moduleStates.get('fire')?.status).not.toBe('tripped_rcd');
+
+    // Removing N from voltage_relay prevents false overvoltage_trip
+    const vrNoN = withWires(
+      wired,
+      (wired.wires ?? []).filter(
+        (w) => !(w.to.nodeId === 'vr' && w.to.terminalId === 'N') && !(w.from.nodeId === 'vr' && w.from.terminalId === 'N'),
+      ),
+    );
+    const vrSim = simulateLiveWiring(vrNoN, { phaseVoltages: { L1: 275, L2: 230, L3: 230 } });
+    expect(vrSim.moduleStates.get('vr')?.hasNeutral).toBe(false);
+    expect(vrSim.moduleStates.get('vr')?.status).not.toBe('overvoltage_trip');
+  });
+
+  it('audits fire-only RCD outgoing AC MCB, A-S on 30 mA, underrated 3P VR, dc_psu voltage mismatch, and 3P SPD in TT', () => {
+    const s: ShieldConfig = {
+      id: 'audit-4block',
+      name: 'Audit 4-block',
+      description: '',
+      phases: 3,
+      earthing: 'TT',
+      incomerRating: 40,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 24,
+      modules: [
+        { id: 'vr3', kind: 'voltage_relay', railIndex: 0, label: 'РН-3Ф 25А', phase: '3P', poles: 3, modules: 3, ratedCurrent: 25 },
+        { id: 'spd3', kind: 'spd', railIndex: 0, label: 'УЗИП 3P II', phase: '3P', poles: 3, modules: 3, ratedCurrent: 40 },
+        { id: 'fire', kind: 'rcd', railIndex: 0, label: 'Пожарное 300мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A-S', rcdLeakageMa: 300 },
+        { id: 'mFire', kind: 'mcb', railIndex: 0, label: 'Розетки под пожарным', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', cableSection: 2.5, parentRcdId: 'fire' },
+        { id: 'sel30', kind: 'rcd', railIndex: 0, label: 'Селект 30мА', phase: 'L2', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A-S', rcdLeakageMa: 30 },
+        { id: 'psu12', kind: 'dc_psu', railIndex: 0, label: 'БП 12В', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 6, dcOutputVolts: 12, dcOutputWatts: 60 },
+        { id: 'dc24', kind: 'mcb', railIndex: 0, label: 'Ветка 24В', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 4, curve: 'B', supplyVoltage: 24, cableSection: 1.5 },
+      ],
+    };
+    const res = analyzeShield(s);
+    const ids = res.findings.map((f) => f.id);
+    expect(ids).toContain('rcd-fire-only-mFire');
+    expect(ids).toContain('rcd-selective-30ma-sel30');
+    expect(ids).toContain('vr-underrated-vr3');
+    expect(ids).toContain('dc-volt-mismatch-dc24');
+    expect(ids).toContain('spd-tt-3p-spd3');
+  });
+
+  it('round-trips earthing TN-S, cableSection: 0, and explicit demandFactor: 0.65 through share codec', () => {
+    const src: ShieldConfig = {
+      id: 'codec-test',
+      name: 'Codec TN-S',
+      description: '',
+      phases: 1,
+      earthing: 'TN-S',
+      incomerRating: 40,
+      incomerCurve: 'C',
+      railCount: 1,
+      modulesPerRail: 12,
+      modules: [
+        { id: 'm0', kind: 'mcb', railIndex: 0, label: 'Ввод без кабеля', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', cableSection: 0, powerKw: 2, demandFactor: 0.65 },
+      ],
+    };
+    const enc = encodeShieldToShareParam(src, false);
+    const dec = decodeShieldFromShareParam(enc);
+    expect(dec.ok).toBe(true);
+    if (dec.ok) {
+      expect(dec.shield.earthing).toBe('TN-S');
+      expect(dec.shield.modules[0].cableSection).toBe(0);
+      expect(dec.shield.modules[0].demandFactor).toBe(0.65);
+    }
+  });
+});
+
 

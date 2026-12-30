@@ -2,7 +2,7 @@ export type AppTab = 'guide' | 'builder' | 'calculators' | 'smarthome' | 'diagno
 
 export type PhaseKind = 'L1' | 'L2' | 'L3' | '3P' | 'N';
 
-export type EarthingSystem = 'TN-C-S' | 'TT';
+export type EarthingSystem = 'TN-C-S' | 'TN-S' | 'TT';
 
 export type ShieldPurpose = 'distribution' | 'metering';
 

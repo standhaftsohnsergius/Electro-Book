@@ -17,7 +17,7 @@ import type {
 } from '../types/electrical';
 
 export const CURRENT_SCHEMA_VERSION = 2;
-export const PRESET_REV = '2.0';
+export const PRESET_REV = '2.1';
 
 export const SAVED_SHIELDS_KEY = 'electro-book:saved-shields:v2';
 export const ACTIVE_SHIELD_KEY = 'electro-book:active-shield:v2';
@@ -42,7 +42,7 @@ const VALID_KINDS: ReadonlySet<ModuleKind> = new Set([
 ]);
 
 const VALID_PHASES: ReadonlySet<PhaseKind> = new Set(['L1', 'L2', 'L3', '3P', 'N']);
-const VALID_EARTHINGS: ReadonlySet<EarthingSystem> = new Set(['TN-C-S', 'TT']);
+const VALID_EARTHINGS: ReadonlySet<EarthingSystem> = new Set(['TN-C-S', 'TN-S', 'TT']);
 const VALID_CURVES: ReadonlySet<TripCurve> = new Set(['B', 'C', 'D']);
 const VALID_RCD_TYPES: ReadonlySet<RcdType> = new Set(['A', 'AC', 'A-S', 'AC-S', 'F', 'B']);
 const VALID_RCD_MECH: ReadonlySet<RcdMechanism> = new Set(['electromechanical', 'electronic']);
@@ -83,7 +83,7 @@ export function validateAndNormalizeShield(
   const phases: 1 | 3 = raw.phases;
 
   if (typeof raw.earthing !== 'string' || !VALID_EARTHINGS.has(raw.earthing as EarthingSystem)) {
-    return { ok: false, error: 'Некорректная система заземления (допустимо TN-C-S или TT).' };
+    return { ok: false, error: 'Некорректная система заземления (допустимо TN-C-S, TN-S или TT).' };
   }
   const earthing = raw.earthing as EarthingSystem;
 
@@ -488,7 +488,7 @@ export function encodeShieldToShareParam(shield: ShieldConfig, compactForQr = fa
     n: shield.name,
     ...(compactForQr ? {} : { d: shield.description }),
     ph: shield.phases,
-    e: shield.earthing === 'TT' ? 1 : 0,
+    e: shield.earthing === 'TT' ? 1 : shield.earthing === 'TN-S' ? 2 : 0,
     ir: shield.incomerRating,
     ic: shield.incomerCurve,
     rc: shield.railCount,
@@ -509,9 +509,9 @@ export function encodeShieldToShareParam(shield: ShieldConfig, compactForQr = fa
       if (mod.rcdType) compact.rt = mod.rcdType;
       if (mod.rcdLeakageMa) compact.rl = mod.rcdLeakageMa;
       if (mod.rcdMechanism === 'electronic') compact.rm = 1;
-      if (mod.cableSection) compact.cs = mod.cableSection;
+      if (mod.cableSection !== undefined) compact.cs = mod.cableSection;
       if (mod.powerKw) compact.kw = mod.powerKw;
-      if (mod.demandFactor && mod.demandFactor !== 0.65) compact.df = mod.demandFactor;
+      if (mod.demandFactor !== undefined) compact.df = mod.demandFactor;
       if (mod.parentRcdId) compact.pr = mod.parentRcdId;
       if (mod.isWetZone) compact.wz = 1;
       if (mod.isNonDisconnectable) compact.nd = 1;
@@ -582,7 +582,7 @@ export function decodeShieldFromShareParam(
       name: parsed.n,
       description: typeof parsed.d === 'string' ? parsed.d : '',
       phases: parsed.ph,
-      earthing: parsed.e === 1 ? 'TT' : 'TN-C-S',
+      earthing: parsed.e === 1 ? 'TT' : parsed.e === 2 ? 'TN-S' : 'TN-C-S',
       incomerRating: parsed.ir,
       incomerCurve: parsed.ic,
       railCount: parsed.rc,

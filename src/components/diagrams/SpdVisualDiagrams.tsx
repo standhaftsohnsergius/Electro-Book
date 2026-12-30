@@ -111,7 +111,7 @@ function SpdCascadeSvg() {
       <polygon points="386,102 378,97 378,107" fill="#8d4b18" />
       <rect x="315" y="114" width="66" height="44" rx="6" fill="#fef3c7" stroke="#d97706" strokeWidth="1.4" />
       <text x="348" y="131" textAnchor="middle" fontSize="9" fontWeight="800" fill="#92400e">≥ 10 м</text>
-      <text x="348" y="143" textAnchor="middle" fontSize="7.8" fill="#92400e">кабеля*</text>
+      <text x="348" y="143" textAnchor="middle" fontSize="7.8" fill="#92400e">кабеля</text>
       <text x="348" y="153" textAnchor="middle" fontSize="7.2" fill="#78350f">(или B+C)</text>
 
       {/* Zone 2: House DB T2 + RN */}
@@ -126,7 +126,7 @@ function SpdCascadeSvg() {
       <rect x="524" y="80" width="62" height="62" rx="7" fill="#fefce8" stroke="#ca8a04" strokeWidth="1.6" />
       <text x="555" y="100" textAnchor="middle" fontSize="10.2" fontWeight="800" fill="#854d0e">РН</text>
       <text x="555" y="115" textAnchor="middle" fontSize="7.6" fontWeight="700" fill="#854d0e">после T2</text>
-      <text x="555" y="129" textAnchor="middle" fontSize="7.4" fill="#713f12">от 380 В</text>
+      <text x="555" y="129" textAnchor="middle" fontSize="7.4" fill="#713f12">от 400 В</text>
 
       <text x="493" y="164" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#1e2d3d">Остаток Up ≤ 1,5 кВ</text>
       <text x="493" y="180" textAnchor="middle" fontSize="8.6" fill="#475569">Бытовая техника Uw = 2,5 кВ</text>
@@ -136,15 +136,15 @@ function SpdCascadeSvg() {
       <line x1="598" y1="102" x2="664" y2="102" stroke="#1d4ed8" strokeWidth="3" strokeDasharray="6 4" />
       <polygon points="664,102 656,97 656,107" fill="#1d4ed8" />
       <rect x="604" y="114" width="54" height="36" rx="6" fill="#e0f2fe" stroke="#0284c7" strokeWidth="1.4" />
-      <text x="631" y="129" textAnchor="middle" fontSize="8.4" fontWeight="800" fill="#075985">до 5 м</text>
-      <text x="631" y="142" textAnchor="middle" fontSize="7.5" fill="#075985">до прибора</text>
+      <text x="631" y="129" textAnchor="middle" fontSize="8.4" fontWeight="800" fill="#075985">≥ 10 м</text>
+      <text x="631" y="142" textAnchor="middle" fontSize="7.5" fill="#075985">кабеля</text>
 
       {/* Zone 3: T3 near sensitive load */}
       <rect x="666" y="48" width="178" height="154" rx="10" fill="#ecfdf5" stroke="#15803d" strokeWidth="2.2" />
       <text x="755" y="70" textAnchor="middle" fontSize="11.2" fontWeight="800" fill="#166534">У котла / NAS / ТВ</text>
       <rect x="680" y="80" width="150" height="62" rx="7" fill="#ffffff" stroke="#15803d" strokeWidth="1.6" />
       <text x="755" y="100" textAnchor="middle" fontSize="10.8" fontWeight="800" fill="#15803d">T3 (Класс III / D)</text>
-      <text x="755" y="117" textAnchor="middle" fontSize="9" fill="#334155">DIN-модуль или розетка</text>
+      <text x="755" y="117" textAnchor="middle" fontSize="9" fill="#334155">≤ 5 м до прибора</text>
       <text x="755" y="133" textAnchor="middle" fontSize="8.8" fontWeight="700" fill="#166534">Uoc 6–10 кВ · комб.</text>
       <text x="755" y="164" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#166534">Остаток Up ≤ 1,0–1,2 кВ</text>
       <text x="755" y="180" textAnchor="middle" fontSize="8.6" fill="#14532d">Плата котла / сервер</text>
@@ -295,7 +295,7 @@ function SpdEarthingModesSvg() {
       <GroundSymbol x={792} y={238} />
 
       <text x="456" y="260" fontSize="8.6" fontWeight="700" fill="#166534">
-        ✓ В норме разрядник разомкнут: 0 мА утечки на локальный контур PE!
+        ✓ В норме разрядник разомкнут: 0 мА утечки на PE!
       </text>
 
       {/* Step dots in clear top-right corners */}
@@ -371,9 +371,9 @@ function SpdFusePrioritySvg() {
 
       {/* V-connection directly on SPD terminal */}
       <circle cx="648" cy="108" r="4" fill="#c2410c" />
-      <line x1="648" y1="108" x2="648" y2="148" stroke="#c2410c" strokeWidth="2.8" />
+      <line x1="648" y1="108" x2="648" y2="159" stroke="#c2410c" strokeWidth="2.8" />
       <path d="M648 148 L674 108 L732 108" fill="none" stroke="#8d4b18" strokeWidth="3" />
-      <text x="664" y="142" fontSize="7.8" fontWeight="800" fill="#9a3412">V-клемма</text>
+      <text x="668" y="142" fontSize="7.8" fontWeight="800" fill="#9a3412">V-клемма</text>
 
       <rect x="732" y="88" width="94" height="42" rx="7" fill="#ffffff" stroke="#1e2d3d" strokeWidth="1.8" />
       <text x="779" y="106" textAnchor="middle" fontSize="9.8" fontWeight="800" fill="#1e2d3d">Щит дома</text>
@@ -395,13 +395,13 @@ function SpdFusePrioritySvg() {
       {/* Bottom explanation strip */}
       <rect x="16" y="268" width="828" height="72" rx="9" fill="#fef3c7" stroke="#d97706" strokeWidth="1.8" />
       <text x="34" y="290" fontSize="10" fontWeight="800" fill="#92400e">
-        Почему именно плавкие предохранители gG (строго по паспорту, обычно 63–125 А), а НЕ обычный автомат?
+        Почему именно плавкие предохранители gG (по паспорту, обычно 63–125 А), а НЕ обычный автомат?
       </text>
       <text x="34" y="309" fontSize="9" fill="#78350f">
-        Модульный АВ на импульсе молнии часто выбивает раньше времени (оставляя дом без защиты) или его контакты свариваются при токе КЗ.
+        Особенно на классе I (10/350 мкс) модульный АВ может ложно сработать или свариться при токе КЗ — сверяйтесь с паспортом УЗИП.
       </text>
       <text x="34" y="325" fontSize="9" fill="#78350f">
-        Если вводной АВ уже ≤ паспортного gG — дополнительный предохранитель F2 нужен только для схемы А (приоритет бесперебойности питания).
+        Схема А (F2 в ветви) даёт бесперебойность только при селективности F1 ≥ 1,6×F2 (напр. 160 А / 63–100 А gG) — вводной C25/C32 выбьет раньше F2!
       </text>
     </svg>
   );
@@ -424,13 +424,13 @@ function SpdWiringLengthSvg() {
 
       {/* V-loop right into SPD double terminal */}
       <path d="M176 82 L176 118" fill="none" stroke="#8d4b18" strokeWidth="3.2" />
-      <path d="M224 118 L224 82 L396 82" fill="none" stroke="#1d4ed8" strokeWidth="3.2" />
-      <text x="278" y="74" fontSize="8.8" fontWeight="800" fill="#1e3a8a">На УЗО / нагрузку (чистый)</text>
+      <path d="M224 118 L224 82 L396 82" fill="none" stroke="#9a3412" strokeWidth="3.2" />
+      <text x="278" y="74" fontSize="8.8" fontWeight="800" fill="#9a3412">На УЗО / нагрузку (чистый L)</text>
 
       {/* SPD module */}
       <rect x="148" y="118" width="104" height="72" rx="7" fill="#ffffff" stroke="#15803d" strokeWidth="2.2" />
       <circle cx="176" cy="126" r="4" fill="#8d4b18" />
-      <circle cx="224" cy="126" r="4" fill="#1d4ed8" />
+      <circle cx="224" cy="126" r="4" fill="#9a3412" />
       <text x="200" y="152" textAnchor="middle" fontSize="10.8" fontWeight="800" fill="#1e2d3d">УЗИП</text>
       <text x="200" y="168" textAnchor="middle" fontSize="8.4" fill="#15803d" fontWeight="700">Двойная клемма</text>
       <circle cx="200" cy="182" r="4" fill="#15803d" />
@@ -443,8 +443,8 @@ function SpdWiringLengthSvg() {
       </text>
 
       {/* Dimension labels */}
-      <text x="150" y="106" textAnchor="end" fontSize="8.6" fontWeight="800" fill="#166534">a (0 см)</text>
-      <text x="242" y="106" fontSize="8.6" fontWeight="800" fill="#166534">b (0 см)</text>
+      <text x="150" y="106" textAnchor="end" fontSize="8.4" fontWeight="800" fill="#166534">T-отвод = 0</text>
+      <text x="242" y="106" fontSize="8.4" fontWeight="800" fill="#166534">без хвоста a/b</text>
       <text x="214" y="206" fontSize="8.6" fontWeight="800" fill="#166534">c ≤ 0,3–0,5 м</text>
 
       {/* Wire section note */}
@@ -476,7 +476,7 @@ function SpdWiringLengthSvg() {
 
       {/* Long winding PE loop to DIN rail */}
       <path d="M658 178 L658 200 L772 200 L772 146 L732 146" fill="none" stroke="#dc2626" strokeWidth="2.8" strokeDasharray="5 3" />
-      <text x="678" y="216" fontSize="8.3" fontWeight="800" fill="#991b1b">петля PE &gt; 0,8 м (+1,4 кВ!)</text>
+      <text x="664" y="216" fontSize="8.1" fontWeight="800" fill="#991b1b">петля PE &gt; 0,8 м (+1,4 кВ сумм.!)</text>
 
       {/* DIN rail bad target */}
       <rect x="724" y="130" width="98" height="32" rx="4" fill="#e2e8f0" stroke="#dc2626" strokeWidth="1.8" />

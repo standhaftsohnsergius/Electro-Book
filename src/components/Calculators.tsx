@@ -64,6 +64,7 @@ export function Calculators() {
   const [rcdNominalA, setRcdNominalA] = useState(40);
   const [rcdLeakageMa, setRcdLeakageMa] = useState<10 | 30 | 100 | 300>(30);
   const [rcdPolesMode, setRcdPolesMode] = useState<'2P' | '4P'>('2P');
+  const [rcd4pBranchMode, setRcd4pBranchMode] = useState<'1P' | '3P'>('1P');
   const [rcdBreakersText, setRcdBreakersText] = useState('10, 16, 16, 16');
 
   // 4. Voltage relay presets state
@@ -111,8 +112,16 @@ export function Calculators() {
   );
 
   const rcdRes = useMemo(
-    () => evaluateRcdProtection(rcdIncomerA, rcdNominalA, parsedBreakers, rcdLeakageMa, rcdPolesMode),
-    [rcdIncomerA, rcdNominalA, parsedBreakers, rcdLeakageMa, rcdPolesMode],
+    () =>
+      evaluateRcdProtection(
+        rcdIncomerA,
+        rcdNominalA,
+        parsedBreakers,
+        rcdLeakageMa,
+        rcdPolesMode,
+        rcdPolesMode === '4P' && rcd4pBranchMode === '3P' ? parsedBreakers.map(() => '3P' as const) : undefined,
+      ),
+    [rcdIncomerA, rcdNominalA, parsedBreakers, rcdLeakageMa, rcdPolesMode, rcd4pBranchMode],
   );
 
   const earthingRes = useMemo(
@@ -121,12 +130,13 @@ export function Calculators() {
   );
 
   const relayRec = useMemo(() => {
+    const weakMin = hasCompressor ? 185 : 175;
     const base =
       gridQuality === 'new'
-        ? { uMin: 195, uMax: 252, offHighSec: '0,04–0,1 с', offLowSec: '1–5 с', note: 'Стабильная городская или новая сеть (ГОСТ 230 В ±10% = 207–253 В).' }
+        ? { uMin: 195, uMax: 255, offHighSec: '0,04–0,1 с', offLowSec: '1–5 с', note: 'Стабильная городская или новая сеть (ГОСТ 230 В ±10% = 207–253 В; порог 255 В исключает ложные отключения на верхней границе нормы).' }
         : gridQuality === 'typical'
           ? { uMin: 190, uMax: 255, offHighSec: '0,04–0,1 с', offLowSec: '2–5 с', note: 'Оптимальный универсальный баланс: не ловит ложных отключений и спасает от обрыва нуля.' }
-          : { uMin: 175, uMax: 258, offHighSec: '0,04–0,1 с', offLowSec: '5–10 с', note: 'Для слабого сельского стояка с просадками до 185–195 В (если просадки глубже — нужен стабилизатор на критичную технику).' };
+          : { uMin: weakMin, uMax: 258, offHighSec: '0,04–0,1 с', offLowSec: '5–10 с', note: hasCompressor ? 'С компрессорами не опускайте порог ниже 185 В (при 175 В момент падает на 42% и мотор перегревается!). При более глубоких просадках ставьте стабилизатор.' : 'Для слабого сельского стояка с просадками до 185–195 В (если просадки глубже — нужен стабилизатор на критичную технику).' };
 
     return {
       ...base,
@@ -242,7 +252,7 @@ export function Calculators() {
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
               {[
                 { label: 'Чайник / Бойлер 3,5 кВт (cos φ=1)', p: 3.5, ph: 1 as const, l: 20, drop: 5, lk: 'resistive' as const, cf: 1.0 },
-                { label: 'Розетки смешанные 3,5 кВт', p: 3.5, ph: 1 as const, l: 25, drop: 5, lk: 'mixed' as const, cf: 0.95 },
+                { label: 'Розетки смешанные 3,5 кВт', p: 3.5, ph: 1 as const, l: 25, drop: 5, lk: 'resistive' as const, cf: 1.0 },
                 { label: 'Свет 0,6 кВт (30 м)', p: 0.6, ph: 1 as const, l: 30, drop: 3, lk: 'mixed' as const, cf: 0.95 },
                 { label: 'Варочная 7,2 кВт (15 м)', p: 7.2, ph: 1 as const, l: 15, drop: 5, lk: 'resistive' as const, cf: 1.0 },
                 { label: 'Ввод в дом 15 кВт 3Ф (40 м)', p: 15, ph: 3 as const, l: 40, drop: 5, lk: 'mixed' as const, cf: 0.95 },
@@ -290,7 +300,7 @@ export function Calculators() {
                 <label>Материал жилы</label>
                 <select className="select" value={material} onChange={(e) => setMaterial(e.target.value as 'cu' | 'al')}>
                   <option value="cu">Медь (Cu, ВВГнг-LS)</option>
-                  <option value="al">Алюминий (Al, СИП/АВБШв)</option>
+                  <option value="al">Алюминий (Al, СИП/АВБШв, ≥16 мм²)</option>
                 </select>
               </div>
               <div className="field">
@@ -300,7 +310,7 @@ export function Calculators() {
               <div className="field">
                 <label>Способ прокладки</label>
                 <select className="select" value={mounting} onChange={(e) => setMounting(e.target.value as 'concealed' | 'open')}>
-                  <option value="concealed">Скрыто / в гофре / пучке</option>
+                  <option value="concealed">Скрыто / в гофре (метод B2, 1 кабель)</option>
                   <option value="open">Открыто на воздухе</option>
                 </select>
               </div>
@@ -362,14 +372,25 @@ export function Calculators() {
               </div>
             </div>
 
+            {material === 'al' && (
+              <div className="callout warn">
+                <AlertTriangle size={18} className="callout-icon" />
+                <div style={{ fontSize: '0.82rem' }}>
+                  <strong>Ограничение алюминия:</strong> по <strong>ГОСТ Р 50571.5.52-2011 (табл. 52.2)</strong> и{' '}
+                  <strong>ПУЭ 1.7.131</strong> минимальное сечение силовых алюминиевых кабелей, СИП и PEN-проводника —{' '}
+                  <strong>16 мм²</strong> (меньшие сечения Al не рекомендуются).
+                </div>
+              </div>
+            )}
+
             <div className="callout info">
               <div style={{ fontSize: '0.82rem' }}>
                 <strong>Почему на 2,5 мм² Cu ставят АВ ≤ 16 А, хотя длительный ток кабеля 20–27 А?</strong>{' '}
                 По <strong>ГОСТ Р 50571.4.43-2012 (п. 433.1)</strong> должны выполняться условия{' '}
                 <strong>Ib ≤ In ≤ Iz</strong> и <strong>I₂ ≤ 1,45 × Iz</strong> (для бытовых АВ по{' '}
                 <strong>ГОСТ IEC 60898-1-2020</strong> ток I₂ = 1,45 × In, поэтому при 16 А это 23,2 А ≤ 1,45 × 20 = 29 А).
-                Но при 3Ф/групповой прокладке в утеплителе Iz падает, плюс бытовые розетки по{' '}
-                <strong>ГОСТ IEC 60884-1</strong> рассчитаны максимум на 16 А.
+                При прокладке 2–4 силовых кабелей вплотную в пучке или в утеплителе (A2) снижайте допустимый ток на{' '}
+                <strong>0,65–0,80</strong> (табл. B.52.17), плюс бытовые розетки по <strong>ГОСТ IEC 60884-1</strong> рассчитаны максимум на 16 А.
               </div>
             </div>
 
@@ -377,7 +398,7 @@ export function Calculators() {
               <div className="callout danger">
                 <AlertTriangle size={18} className="callout-icon" />
                 <div>
-                  <strong>Превышен диапазон таблицы (≤ 25 мм²):</strong> ток линии ({cableRes.currentA} А) или автомат ({cableRes.recommendedBreakerA} А) выше безопасного предела для 25 мм² {material === 'cu' ? 'Cu' : 'Al'} (длительно {cableRes.ampacityA} А). Перейдите на 3 фазы, разделите нагрузку или подберите кабель большего сечения по ГОСТ 31996 / ГОСТ Р 50571.5.52.
+                  <strong>Превышен диапазон таблицы (≤ {material === 'cu' ? 25 : 35} мм²):</strong> ток линии ({cableRes.currentA} А) или автомат ({cableRes.recommendedBreakerA} А) выше безопасного предела для {cableRes.recommendedSection} мм² {material === 'cu' ? 'Cu' : 'Al'} (длительно {cableRes.ampacityA} А). Перейдите на 3 фазы, разделите нагрузку или подберите кабель большего сечения по ГОСТ 31996 / ГОСТ Р 50571.5.52.
                 </div>
               </div>
             )}
@@ -385,7 +406,7 @@ export function Calculators() {
             {!cableRes.dropOk && (
               <div className="callout warn">
                 <AlertTriangle size={18} className="callout-icon" />
-                <div>Даже на 25 мм² падение напряжения превышает {maxDropPct}% — линия слишком длинная для выбранной мощности.</div>
+                <div>Даже на максимальном сечении таблицы ({cableRes.recommendedSection} мм²) падение напряжения превышает {maxDropPct}% — линия слишком длинная для выбранной мощности.</div>
               </div>
             )}
           </div>
@@ -525,9 +546,23 @@ export function Calculators() {
                 <label>Автоматы после УЗО (через запятую)</label>
                 <input className="input mono" value={rcdBreakersText} onChange={(e) => setRcdBreakersText(e.target.value)} placeholder="10, 16, 16, 16" />
                 {rcdPolesMode === '4P' && (
-                  <span style={{ fontSize: '0.76rem', color: 'var(--ink-muted)', marginTop: 4 }}>
-                    Для 4P УЗО автоматы из списка распределяются по очереди на L1, L2, L3. Если на одной фазе реально сидит больше линий — проверьте худшую фазу отдельно в режиме 2P.
-                  </span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--ink-secondary)' }}>Тип автоматов под 4P УЗО:</span>
+                    <button
+                      type="button"
+                      className={`pill-btn ${rcd4pBranchMode === '1P' ? 'active' : ''}`}
+                      onClick={() => setRcd4pBranchMode('1P')}
+                    >
+                      1P (по очереди L1/L2/L3)
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill-btn ${rcd4pBranchMode === '3P' ? 'active' : ''}`}
+                      onClick={() => setRcd4pBranchMode('3P')}
+                    >
+                      3P (на все 3 фазы сразу)
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -622,7 +657,7 @@ export function Calculators() {
             <div className="callout danger" style={{ marginBottom: 14 }}>
               <AlertTriangle size={18} className="callout-icon" />
               <div style={{ fontSize: '0.84rem' }}>
-                <strong>Строго по ТБ:</strong> на время замера отсоедините контур от домашней шины PE (чтобы не подать потенциал на корпуса приборов!), не подпускайте никого к штырям заземления и измеряйте изолированными щупами.
+                <strong>Строго по ТБ:</strong> на время замера <strong>отсоедините контур от домашней шины PE</strong> (иначе фаза окажется на корпусах приборов!). Тестовую фазу L берите <strong>через АВ 10–16 А ДО УЗО</strong> (иначе УЗО выбьет мгновенно). Не подпускайте людей к штырям; <strong>в многоквартирном доме опыт запрещён!</strong>
               </div>
             </div>
             <div className="inspector-fields">
@@ -651,7 +686,7 @@ export function Calculators() {
                   value={voltageLN}
                   onChange={(e) => {
                     const v = Number(e.target.value);
-                    setVoltageLN(Number.isFinite(v) && v >= 50 ? v : 220);
+                    setVoltageLN(Number.isFinite(v) && v >= 50 ? v : 230);
                   }}
                 />
               </div>

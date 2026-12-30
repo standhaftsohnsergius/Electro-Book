@@ -71,39 +71,27 @@ const AMPACITY_CU_OPEN_3P: Record<number, number> = {
 };
 
 const AMPACITY_AL_CONCEALED_1P: Record<number, number> = {
-  2.5: 17.5,
-  4: 23,
-  6: 29,
-  10: 40,
   16: 53,
   25: 69,
+  35: 85,
 };
 
 const AMPACITY_AL_CONCEALED_3P: Record<number, number> = {
-  2.5: 15.5,
-  4: 21,
-  6: 27,
-  10: 36,
   16: 46,
   25: 61,
+  35: 75,
 };
 
 const AMPACITY_AL_OPEN_1P: Record<number, number> = {
-  2.5: 21,
-  4: 28,
-  6: 36,
-  10: 49,
   16: 66,
   25: 83,
+  35: 103,
 };
 
 const AMPACITY_AL_OPEN_3P: Record<number, number> = {
-  2.5: 18.5,
-  4: 25,
-  6: 32,
-  10: 44,
   16: 59,
   25: 73,
+  35: 90,
 };
 
 // Practical safe max MCB for standard sections (also constrained by ampMap[s] per ГОСТ Р 50571.4.43 п. 433.1: In ≤ Iz)
@@ -118,12 +106,9 @@ const SAFE_BREAKER_CU: Record<number, number> = {
 };
 
 const SAFE_BREAKER_AL: Record<number, number> = {
-  2.5: 10,
-  4: 16,
-  6: 20,
-  10: 32,
-  16: 50,
+  16: 40,
   25: 63,
+  35: 80,
 };
 
 function getAmpacityMap(input: Pick<CableCalcInput, 'material' | 'mounting' | 'phases'>): Record<number, number> {
@@ -153,7 +138,8 @@ export function calculateCableAndBreaker(input: CableCalcInput): CableCalcResult
 
   const recommendedBreakerA = STANDARD_BREAKERS.find((b) => b >= currentA) ?? 100;
 
-  const sections = input.material === 'cu' ? [1.5, 2.5, 4, 6, 10, 16, 25] : [2.5, 4, 6, 10, 16, 25];
+  // ГОСТ Р 50571.5.52-2011 табл. 52.2 / ПУЭ 1.7.131: минимум для силовых Al-кабелей, СИП и PEN — 16 мм²
+  const sections = input.material === 'cu' ? [1.5, 2.5, 4, 6, 10, 16, 25] : [16, 25, 35];
   const safeMap = input.material === 'cu' ? SAFE_BREAKER_CU : SAFE_BREAKER_AL;
   const ampMap = getAmpacityMap(input);
 
@@ -245,14 +231,15 @@ export function checkWireDiameter(diameterMm: number, declaredSectionMm2: number
         : 'Небольшое занижение (в пределах допусков по сопротивлению жилы ГОСТ 22483-2021, если медь чистая). Не нагружайте линию на 100%.';
   }
 
-  // Exact minimum geometric areas S = 17.241 / R20_max (ГОСТ 22483-2021)
-  let maxSafeBreakerA = 6;
+  // Exact minimum geometric areas S = 17.241 / R20_max (ГОСТ 22483-2021); < 0.75 mm² is unsuitable for 230 V power
+  let maxSafeBreakerA = 0;
   if (measuredSectionMm2 >= 17.241 / 1.15) maxSafeBreakerA = 63;
   else if (measuredSectionMm2 >= 17.241 / 1.83) maxSafeBreakerA = 50;
   else if (measuredSectionMm2 >= 17.241 / 3.08) maxSafeBreakerA = 32;
   else if (measuredSectionMm2 >= 17.241 / 4.61) maxSafeBreakerA = 25;
   else if (measuredSectionMm2 >= 17.241 / 7.41) maxSafeBreakerA = 16;
   else if (measuredSectionMm2 >= 17.241 / 12.1) maxSafeBreakerA = 10;
+  else if (measuredSectionMm2 >= 0.75) maxSafeBreakerA = 6;
 
   return {
     measuredSectionMm2: Number(measuredSectionMm2.toFixed(2)),
@@ -314,9 +301,9 @@ export function evaluateRcdProtection(
 
   const isProtected = byIncomer || bySum;
 
-  const standardRcd = [16, 25, 40, 63, 80, 100];
+  const standardRcd = [16, 25, 40, 63, 80, 100, 125];
   const minTarget = Math.min(safeIncomerA, sumDownstreamA || safeIncomerA);
-  const minRecommendedRcdA = standardRcd.find((v) => v >= minTarget) ?? 100;
+  const minRecommendedRcdA = standardRcd.find((v) => v >= minTarget) ?? Math.ceil(minTarget / 25) * 25;
 
   let leakageWarning: string | null = null;
   if (rcdLeakageMa === 10 && downstreamBreakers.length > 2) {
@@ -377,24 +364,28 @@ export function estimateEarthingByKettle(
     };
   }
 
-  const safeULPE = Math.max(10, rawULPE);
+  const safeULPE = Math.max(1, rawULPE);
   const loadR = (230 * 230) / safePower;
   const loadCurrentA = safeULPE / loadR;
   const deltaVoltageV = Math.max(0, safeULN - safeULPE);
   const estimatedResistanceOhm = loadCurrentA > 0 ? deltaVoltageV / loadCurrentA : 999;
+  const roundedR = Number(estimatedResistanceOhm.toFixed(1));
 
   let status: EarthingCheckResult['status'] = 'good';
   let verdict =
     'Контур показывает отличное низкое сопротивление (ориентировочно ≤ 10 Ом) — подходит и для повторного заземления ВЛ (ПУЭ 1.7.103 ≤ 30 Ом), и для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3: Rа × IΔn ≤ 50 В).';
 
-  if (estimatedResistanceOhm > maxAllowedForTt300MaOhm) {
+  if (roundedR < 1) {
+    status = 'acceptable_tt';
+    verdict = `Подозрительно низкое Rз (${roundedR.toFixed(1)} Ом < 1 Ом)! Проверьте, точно ли вы ОТКЛЮЧИЛИ контур от шины PEN / рабочего нуля N перед опытом — иначе вы измеряете сопротивление всей сети подстанции, а не свой контур.`;
+  } else if (roundedR > maxAllowedForTt300MaOhm) {
     status = 'poor';
-    verdict = `ОПАСНО: ориентировочное сопротивление (${estimatedResistanceOhm.toFixed(1)} Ом) НЕ проходит даже для схемы TT с УЗО 300 мА S (предел Rа ≤ ${maxAllowedForTt300MaOhm} Ом по ГОСТ Р 50571.4.41-2022 п. 411.5.3). Требуется углубить/расширить контур и сделать проф. замер прибором!`;
-  } else if (estimatedResistanceOhm > 30) {
-    status = 'poor';
+    verdict = `ОПАСНО: ориентировочное сопротивление (${roundedR.toFixed(1)} Ом) НЕ проходит даже для схемы TT с УЗО 300 мА S (предел Rа ≤ ${maxAllowedForTt300MaOhm} Ом по ГОСТ Р 50571.4.41-2022 п. 411.5.3). Требуется углубить/расширить контур и сделать проф. замер прибором!`;
+  } else if (roundedR > 30) {
+    status = 'acceptable_tt';
     verdict =
-      'Сопротивление контура выше ориентира 30 Ом (ПУЭ 1.7.103) — просадка напряжения заметная. Для TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3) при УЗО 300 мА S допустимо Rа ≤ 166 Ом, но для надёжности и грозозащиты лучше добавить глубинные штыри или проверить соединения.';
-  } else if (estimatedResistanceOhm > 10) {
+      'Сопротивление выше ориентира 30 Ом (ПУЭ 1.7.103), но проходит предел TT с УЗО 300 мА S (Rа ≤ 166 Ом по ГОСТ Р 50571.4.41-2022 п. 411.5.3). Для надёжности и грозозащиты лучше добавить глубинные штыри и выполнить приборный замер.';
+  } else if (roundedR > 10) {
     status = 'acceptable_tt';
     verdict =
       'Приемлемо для повторного заземления ВЛ (норма ПУЭ 1.7.103 ≤ 30 Ом) и схемы TT (ГОСТ Р 50571.4.41-2022 п. 411.5.3: Rа × IΔn ≤ 50 В), но для уверенного запаса лучше усилить контур.';
@@ -403,7 +394,7 @@ export function estimateEarthingByKettle(
   return {
     loadCurrentA: Number(loadCurrentA.toFixed(2)),
     deltaVoltageV: Number(deltaVoltageV.toFixed(1)),
-    estimatedResistanceOhm: Number(estimatedResistanceOhm.toFixed(1)),
+    estimatedResistanceOhm: roundedR,
     maxAllowedForTt300MaOhm,
     status,
     verdict,

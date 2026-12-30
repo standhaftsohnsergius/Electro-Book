@@ -194,7 +194,7 @@ describe('advanced calculators & 4P RCD calc', () => {
     expect(ev74.currentA).toBe(32);
     expect(ev74.recommendedBreakerA).toBe(32);
 
-    // Backup generator cable sizing includes cos φ = 0.8 (3.2 kW / 230 / 0.8 = 17.4 A -> 4 mm²)
+    // Backup generator cable sizing uses full generator/incomer rated output current (25A -> 6 mm²)
     const bkGen = calculateBackupPower({
       mode: 'generator',
       phases: 1,
@@ -205,7 +205,7 @@ describe('advanced calculators & 4P RCD calc', () => {
       dodPct: 80,
       incomerA: 25,
     });
-    expect(bkGen.backupCableCuMm2).toBe(4);
+    expect(bkGen.backupCableCuMm2).toBe(6);
 
     // Underfloor heating rcdNote matches needsContactor (>3.2 kW) and mentions type A
     const fhBig = calculateUnderfloorHeating({
@@ -228,6 +228,22 @@ describe('advanced calculators & 4P RCD calc', () => {
     });
     expect(st.standardNominalKva).toBeGreaterThanOrEqual(8);
 
+    const stLow = calculateStabilizer({
+      totalLoadW: 1500,
+      minInputVoltageV: 90,
+      hasMotorSurge: false,
+      loadKind: 'electronics',
+    });
+    expect(stLow.deratingFactor).toBeCloseTo(0.39, 2);
+    expect(stLow.cosPhiUsed).toBe(0.9);
+    const stWork = calculateStabilizer({
+      totalLoadW: 1500,
+      minInputVoltageV: 170,
+      hasMotorSurge: false,
+      loadKind: 'workshop',
+    });
+    expect(stWork.cosPhiUsed).toBe(0.78);
+
     const sc = calculateShortCircuit({
       gridImpedanceOhm: 0.3,
       feederLengthM: 25,
@@ -239,8 +255,41 @@ describe('advanced calculators & 4P RCD calc', () => {
     });
     expect(sc.curveBOk).toBe(true);
 
+    const scWeak = calculateShortCircuit({
+      gridImpedanceOhm: 2.5,
+      feederLengthM: 50,
+      feederSectionMm2: 10,
+      feederMaterial: 'al',
+      lineLengthM: 40,
+      lineSectionMm2: 1.5,
+      breakerRatingA: 16,
+    });
+    expect(scWeak.curveBOk).toBe(false);
+    expect(scWeak.recommendation).toContain('L–N');
+    expect(scWeak.recommendation).toContain('L–PE');
+
+    const ev22 = calculateEvCharger({
+      chargerPowerKw: 22,
+      batteryKwh: 80,
+      houseIncomerA: 25,
+      housePhases: 3,
+      lengthM: 15,
+      baseLoadKw: 5,
+    });
+    expect(ev22.recommendedCableCuMm2).toBeGreaterThanOrEqual(6);
+    expect(ev22.headroomOk).toBe(false);
+    expect(ev22.dlmRecommended).toBe(true);
+    expect(ev22.rcdRecommendation).toContain('10 мм²');
+
     const cf = calculateConduitFill([{ label: 'ВВГнг 3×2,5', outerDiameterMm: 10, count: 2 }]);
     expect(cf.totalCableAreaMm2).toBeCloseTo(157.1, 0);
+
+    const mixedCf = calculateConduitFill([
+      { label: 'ВВГнг 3×2,5', outerDiameterMm: 10, count: 1 },
+      { label: 'UTP Cat6', outerDiameterMm: 6, count: 1 },
+    ]);
+    expect(mixedCf.hasMixedVoltage).toBe(true);
+    expect(mixedCf.hasValidOption).toBe(false);
 
     const lt = calculateRoomLighting({ areaM2: 20, targetLux: 250, fixtureLumens: 700, ledStripWatts: 60 });
     expect(lt.fixtureCount).toBeGreaterThanOrEqual(9);

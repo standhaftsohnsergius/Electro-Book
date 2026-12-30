@@ -713,7 +713,8 @@ describe('UI component & accessibility checks', () => {
       autoBtn.click();
     });
     expect(el.textContent).toContain('КЗ и ошибок нет ✓');
-    const savedBeforeTrainer = localStorage.getItem('electro-book:active-shield:v1');
+    const savedBeforeTrainer = localStorage.getItem('electro-book:active-shield:v2');
+    expect(savedBeforeTrainer).not.toBeNull();
 
     // 2. Single-click Undo removes the auto-wiring; single-click Redo restores it
     const undoBtn = Array.from(el.querySelectorAll('button')).find((b) =>
@@ -746,7 +747,7 @@ describe('UI component & accessibility checks', () => {
       b.textContent?.includes('Авторазводка по схеме'),
     ) as HTMLButtonElement;
     expect(trainerAutoBtn.disabled).toBe(true);
-    expect(localStorage.getItem('electro-book:active-shield:v1')).toBe(savedBeforeTrainer);
+    expect(localStorage.getItem('electro-book:active-shield:v2')).toBe(savedBeforeTrainer);
 
     const exitBtn = Array.from(el.querySelectorAll('.challenge-bar button')).find((b) =>
       b.textContent?.includes('Вернуться к моему щиту'),
@@ -772,6 +773,58 @@ describe('UI component & accessibility checks', () => {
 
     act(() => {
       root.unmount();
+    });
+  });
+
+  it('offers TN-S earthing option, renders SPD status window without toggle lever, and clears KB search on cross-link', async () => {
+    const { KnowledgeBase } = await import('../KnowledgeBase');
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // 1. #shield-earthing contains TN-S option
+    const earthingSel = el.querySelector('#shield-earthing') as HTMLSelectElement | null;
+    expect(earthingSel).not.toBeNull();
+    expect(Array.from(earthingSel!.options).some((o) => o.value === 'TN-S')).toBe(true);
+
+    // 2. Load pole shield preset -> SPD has .din-spd-indicator and NO .din-lever
+    const poleBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Щит на трубостойке') || b.textContent?.includes('Щит учёта'),
+    ) as HTMLButtonElement | undefined;
+    expect(poleBtn).toBeDefined();
+    act(() => {
+      poleBtn!.click();
+    });
+    const spdIndicator = el.querySelector('.din-spd-indicator');
+    expect(spdIndicator).not.toBeNull();
+    const spdModule = spdIndicator!.closest('.din-module');
+    expect(spdModule).not.toBeNull();
+    expect(spdModule!.querySelector('.din-lever')).toBeNull();
+
+    act(() => {
+      root.unmount();
+    });
+
+    // 3. Searching "изип" in KnowledgeBase and clicking cross-link to Заземление clears search query
+    const { root: kbRoot, container: kbEl } = mount(
+      <KnowledgeBase onOpenBuilder={() => {}} onOpenCalculators={() => {}} />,
+    );
+    const searchInput = kbEl.querySelector('input[type="search"], input[placeholder*="Поиск"]') as HTMLInputElement | null;
+    expect(searchInput).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(searchInput!, 'изип');
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(searchInput!.value).toBe('изип');
+    const earthingLink = Array.from(kbEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Вернуться к разделу «Заземление: TN-C-S, TT и контур»'),
+    ) as HTMLButtonElement | undefined;
+    expect(earthingLink).toBeDefined();
+    act(() => {
+      earthingLink!.click();
+    });
+    expect(searchInput!.value).toBe('');
+    act(() => {
+      kbRoot.unmount();
     });
   });
 });

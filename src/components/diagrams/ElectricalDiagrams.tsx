@@ -10,7 +10,7 @@ const SIM_STEPS = [
   { label: '1 А (1000 мА)', ma: 1000, scenario: 'Крупная утечка / пробой изоляции на корпус (автомат 16А молчит!)', kind: 'leakage' as const },
   { label: '16 А', ma: 16000, scenario: 'Номинальная рабочая нагрузка линии 2,5 мм² (~3,6 кВт)', kind: 'load' as const },
   { label: '24 А', ma: 24000, scenario: 'Перегрузка (1,5×In): сработает тепловой расцепитель автомата через минуты', kind: 'overload' as const },
-  { label: '64 А', ma: 64000, scenario: 'Слабое КЗ (4×In): B16 отрубит мгновенно (3–5×In), C16 ещё ждёт тепловой!', kind: 'short' as const },
+  { label: '64 А', ma: 64000, scenario: 'Слабое КЗ (4×In): B16 уже в зоне мгновенной отсечки 3–5×In (вероятно сработает мгновенно, гарантия ≥80 А), C16 ждёт тепловой!', kind: 'short' as const },
   { label: '160 А', ma: 160000, scenario: 'Короткое замыкание (10×In): мгновенно сработают и B16, и C16', kind: 'short' as const },
 ];
 
@@ -109,14 +109,14 @@ export function CurrentProtectionSimulator() {
               x: 16,
               title: 'УЗО 10 мА',
               sub: 'Санузел / мокрые зоны',
-              state: rcd10Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : rcdIdleLabel,
+              state: rcd10Trips ? (step.ma >= 50 ? 'ОТКЛЮЧИТ (≤0,04 с)' : 'ОТКЛЮЧИТ (≤0,3 с)*') : rcdIdleLabel,
               color: statusFill(rcd10Trips),
             },
             {
               x: 202,
               title: 'УЗО 30 мА',
               sub: 'Защита человека (макс.)',
-              state: rcd30Trips ? 'ОТКЛЮЧИТ (<0,04 с)' : rcdIdleLabel,
+              state: rcd30Trips ? (step.ma >= 150 ? 'ОТКЛЮЧИТ (≤0,04 с)' : 'ОТКЛЮЧИТ (≤0,3 с)*') : rcdIdleLabel,
               color: statusFill(rcd30Trips),
             },
             {
@@ -178,12 +178,15 @@ export function CurrentProtectionSimulator() {
           ))}
         </svg>
       </div>
+      <p style={{ fontSize: '0.75rem', color: 'var(--ink-muted)', marginTop: 6 }}>
+        *По ГОСТ IEC 61008-1 макс. время отключения УЗО при 1×IΔn — ≤ 0,3 с, при 5×IΔn — ≤ 0,04 с (на практике электромеханика срабатывает за ~20–35 мс).
+      </p>
     </div>
   );
 }
 
 export function EarthingSystemDiagram() {
-  const [system, setSystem] = useState<EarthingSystem>('TN-C-S');
+  const [system, setSystem] = useState<Exclude<EarthingSystem, 'TN-S'>>('TN-C-S');
 
   return (
     <div className="diagram-panel">

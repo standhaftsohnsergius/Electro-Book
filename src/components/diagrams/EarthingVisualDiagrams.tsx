@@ -151,11 +151,11 @@ function PenSplitSvg() {
       <text x="547" y="298" textAnchor="middle" fontSize="8.6" fill="#14532d">Вода, отопление, котёл, фундамент, скважина</text>
 
       {/* Numbered step badges */}
-      <StepDot x={191} y={182} n={1} color="#15803d" />
-      <StepDot x={315} y={149} n={2} />
-      <StepDot x={274} y={248} n={3} color="#15803d" />
-      <StepDot x={432} y={149} n={4} color="#1d4ed8" />
-      <StepDot x={671} y={178} n={5} color="#dc2626" />
+      <StepDot x={191} y={196} n={1} color="#15803d" />
+      <StepDot x={352} y={68} n={2} color="#c66b2b" />
+      <StepDot x={300} y={248} n={3} color="#15803d" />
+      <StepDot x={466} y={156} n={4} color="#1d4ed8" />
+      <StepDot x={662} y={270} n={5} color="#15803d" />
     </svg>
   );
 }
@@ -458,7 +458,7 @@ function SupDsupSvg() {
       <text x="504" y="137" textAnchor="middle" fontSize="8.5" fill="#bfdbfe">в щитке</text>
 
       <line x1="504" y1="146" x2="504" y2="176" stroke="#16a34a" strokeWidth="3.5" />
-      <text x="540" y="165" fontSize="8.2" fontWeight="700" fill="#166534">4–6 мм² Cu</text>
+      <text x="496" y="165" textAnchor="end" fontSize="8.2" fontWeight="700" fill="#166534">4–6 мм² Cu</text>
 
       <rect x="452" y="176" width="104" height="58" rx="8" fill="#15803d" stroke="#14532d" strokeWidth="1.5" />
       <text x="504" y="200" textAnchor="middle" fontSize="11.5" fontWeight="800" fill="#ffffff">КУП</text>
@@ -575,7 +575,7 @@ function TestTuningSvg() {
 
       {/* Test leads E, P, C */}
       <path d="M612 126 L612 156 L459 156 L459 194" fill="none" stroke="#16a34a" strokeWidth="2.6" />
-      <path d="M665 126 L665 170 L640 170 L640 194" fill="none" stroke="#2563eb" strokeWidth="2.6" />
+      <path d="M665 126 L665 170 L672 170 L672 194" fill="none" stroke="#2563eb" strokeWidth="2.6" />
       <path d="M720 126 L720 156 L802 156 L802 194" fill="none" stroke="#dc2626" strokeWidth="2.6" />
 
       {/* Soil bar */}
@@ -587,10 +587,10 @@ function TestTuningSvg() {
       <text x="459" y="268" textAnchor="middle" fontSize="9.6" fontWeight="800" fill="#166534">E (контур)</text>
       <text x="459" y="280" textAnchor="middle" fontSize="8.2" fill="#475569">0 м</text>
 
-      {/* P probe (20m) */}
-      <rect x="636" y="194" width="8" height="38" fill="#2563eb" stroke="#1e3a8a" strokeWidth="1" />
-      <text x="640" y="268" textAnchor="middle" fontSize="9.6" fontWeight="800" fill="#1e3a8a">P (зонд)</text>
-      <text x="640" y="280" textAnchor="middle" fontSize="8.2" fill="#475569">~20 м (62%)</text>
+      {/* P probe (25m = 62% of 40m) */}
+      <rect x="668" y="194" width="8" height="38" fill="#2563eb" stroke="#1e3a8a" strokeWidth="1" />
+      <text x="672" y="268" textAnchor="middle" fontSize="9.6" fontWeight="800" fill="#1e3a8a">P (зонд)</text>
+      <text x="672" y="280" textAnchor="middle" fontSize="8.2" fill="#475569">~25 м (62%)</text>
 
       {/* C probe (40m) */}
       <rect x="798" y="194" width="8" height="38" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1" />
@@ -598,10 +598,10 @@ function TestTuningSvg() {
       <text x="798" y="280" textAnchor="middle" fontSize="8.2" fill="#475569">~40 м</text>
 
       {/* Distance labels on soil */}
-      <line x1="470" y1="224" x2="630" y2="224" stroke="#0f172a" strokeWidth="1.2" />
-      <text x="550" y="219" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="#0f172a">~20 м (проверка ±2 м)</text>
-      <line x1="650" y1="224" x2="792" y2="224" stroke="#0f172a" strokeWidth="1.2" />
-      <text x="721" y="219" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="#0f172a">~20 м</text>
+      <line x1="470" y1="224" x2="662" y2="224" stroke="#0f172a" strokeWidth="1.2" />
+      <text x="566" y="219" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="#0f172a">~25 м (проверка ±2 м)</text>
+      <line x1="682" y1="224" x2="792" y2="224" stroke="#0f172a" strokeWidth="1.2" />
+      <text x="737" y="219" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="#0f172a">~15 м</text>
 
       {/* Tuning hint footer */}
       <text x="614" y="299" textAnchor="middle" fontSize="8.6" fontWeight="700" fill="#14532d">

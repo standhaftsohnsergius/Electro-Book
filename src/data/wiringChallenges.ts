@@ -140,15 +140,15 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
         id: 'challenge-ch-3',
         schemaVersion: 2,
         name: 'Задача #3: Порядок деления PEN',
-        description: 'Тренажёр: восстановите правильную цепочку PEN → PE (ГЗШ) → N.',
-        phases: 1,
+        description: 'Тренажёр: восстановите правильную цепочку PEN → PE (ГЗШ) → N (3Ф ввод, PEN ≥ 10 мм² Cu).',
+        phases: 3,
         earthing: 'TN-C-S',
         incomerRating: 25,
         incomerCurve: 'C',
         railCount: 1,
         modulesPerRail: 12,
         modules: [
-          { id: 'ch3-sw', kind: 'load_switch', railIndex: 0, label: 'ВН 63А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 63, enabled: true },
+          { id: 'ch3-sw', kind: 'load_switch', railIndex: 0, label: 'ВН 63А', phase: '3P', poles: 4, modules: 4, ratedCurrent: 63, enabled: true },
           { id: 'ch3-rcd', kind: 'rcd', railIndex: 0, label: 'УЗО 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30, rcdMechanism: 'electromechanical', enabled: true },
           { id: 'ch3-m1', kind: 'mcb', railIndex: 0, label: 'Розетки', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', cableSection: 2.5, powerKw: 2.0, demandFactor: 0.6, parentRcdId: 'ch3-rcd', enabled: true },
         ],
@@ -157,7 +157,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
         .filter((w) => !(w.from.nodeId === SYS_PE && w.to.nodeId === SYS_N_MAIN))
         .map((w) => {
           if (w.from.nodeId === SYS_INCOMER && w.from.terminalId === 'PEN') {
-            return { ...w, to: { nodeId: SYS_N_MAIN, terminalId: 'N' } };
+            return { ...w, sectionMm2: Math.max(10, w.sectionMm2), to: { nodeId: SYS_N_MAIN, terminalId: 'N' } };
           }
           return w;
         });
@@ -190,6 +190,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
         modulesPerRail: 12,
         modules: [
           { id: 'ch4-sw', kind: 'load_switch', railIndex: 0, label: 'ВН 63А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 63, enabled: true },
+          { id: 'ch4-rcd-s', kind: 'rcd', railIndex: 0, label: 'УЗО S 100мА', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A-S', rcdLeakageMa: 100, rcdMechanism: 'electromechanical', enabled: true },
           { id: 'ch4-rcd', kind: 'rcd', railIndex: 0, label: 'УЗО 40А', phase: 'L1', poles: 2, modules: 2, ratedCurrent: 40, rcdType: 'A', rcdLeakageMa: 30, rcdMechanism: 'electromechanical', enabled: true },
           { id: 'ch4-m1', kind: 'mcb', railIndex: 0, label: 'Дом линии', phase: 'L1', poles: 1, modules: 1, ratedCurrent: 16, curve: 'B', cableSection: 2.5, powerKw: 2.5, demandFactor: 0.6, parentRcdId: 'ch4-rcd', enabled: true },
         ],
@@ -258,7 +259,7 @@ export const WIRING_CHALLENGES: WiringChallenge[] = [
       'Мастер-выключатель собран на контакторе КМ. Фаза на катушку A1 идёт с автомата B6 под неотключаемым УЗО, но при запуске щита это УЗО мгновенно выбивает.',
     hint: 'Проверьте, откуда приходит ноль на клемму A2 контактора «КМ 40А».',
     explanation:
-      'Фаза катушки A1 защищена «УЗО неоткл.», а ноль A2 ошибочно подключили к общей шине N мимо УЗО. Перенесите провод A2 на нулевую шину «N · УЗО неоткл.» — контактор включится, а свет и розетки оживут!',
+      'Фаза катушки A1 защищена «УЗО неоткл.», а ноль A2 ошибочно подключили к общей шине N мимо УЗО. Перенесите провод A2 на нулевую шину «N · УЗО неоткл.» — контактор включится, а розетки оживут!',
     focusNodeIds: ['ch6-km', 'ch6-rcd-nd'],
     buildShield: () => {
       const cfg: ShieldConfig = {

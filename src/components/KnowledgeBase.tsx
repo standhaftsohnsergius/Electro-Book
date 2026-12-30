@@ -160,6 +160,10 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                 <span>10,0 мм² Cu</span>
                 <strong>≤ 50 А (ввод)</strong>
               </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>16,0 мм² Cu</span>
+                <strong>≤ 63 А (ввод)</strong>
+              </div>
             </div>
           </div>
         </aside>
@@ -232,11 +236,12 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                     </ul>
                   </div>
                   <div>
-                    <h4 style={{ fontSize: '0.94rem', marginBottom: 6 }}>3. Тип тока утечки: AC vs A vs F</h4>
+                    <h4 style={{ fontSize: '0.94rem', marginBottom: 6 }}>3. Тип тока утечки: AC vs A vs F vs B</h4>
                     <ul style={{ paddingLeft: 18, fontSize: '0.85rem', color: 'var(--ink-secondary)', display: 'grid', gap: 4 }}>
                       <li><strong className="mono">AC</strong> — только синусоидальный переменный ток (пробой ТЭНа, обмотки, перетёртый провод).</li>
                       <li><strong className="mono">A</strong> — переменный + пульсирующий постоянный ток (импульсные БП, LED-лампы, ПК, стиралки, индукция). <strong>Современный стандарт для жилья.</strong></li>
                       <li><strong className="mono">F</strong> — как A + высокочастотные утечки частотных преобразователей (инверторные стиралки, кондиционеры).</li>
+                      <li><strong className="mono">B</strong> — как F + гладкий постоянный ток (зарядки электромобилей без встроенного RDC-DD 6 мА, СЭС, 3Ф инверторы).</li>
                     </ul>
                   </div>
                   <div>
@@ -380,7 +385,8 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                     <p style={{ fontSize: '0.85rem', color: 'var(--ink-secondary)', marginTop: 6 }}>
                       Оптимально — <strong>сварка</strong> с антикоррозийной защитой швов (битум/мастика, НЕ краска на электродах!).
                       Также допустимы сертифицированные омеднённые/нержавеющие модульно-штыревые комплекты на муфтах.
-                      Ввод к ВРУ — стальной полосой (40×4 / 25×4) или проволокой ради механической прочности.
+                      Ввод к ВРУ — <strong>оцинкованной полосой ≥ 40×4 (≥ 90 мм²)</strong> или чёрной сталью в грунте{' '}
+                      <strong>≥ 40×5 (≥ 150 мм², ПУЭ табл. 1.7.4)</strong>, либо катанкой Ø ≥ 10 мм оц. / ≥ 12 мм чёрн.
                     </p>
                   </div>
                   <div className="card" style={{ background: 'var(--bg-canvas)' }}>
@@ -418,6 +424,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
                   type="button"
                   className="btn btn-primary"
                   onClick={() => {
+                    setQuery('');
                     setActiveChapter('spd');
                     if (typeof contentRef.current?.scrollIntoView === 'function') {
                       contentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -434,6 +441,7 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
           {effectiveChapter === 'spd' && (
             <SpdGuideSection
               onOpenEarthing={() => {
+                setQuery('');
                 setActiveChapter('earthing');
                 if (typeof contentRef.current?.scrollIntoView === 'function') {
                   contentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });

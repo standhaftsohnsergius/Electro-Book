@@ -275,6 +275,51 @@ export const ENCLOSURE_CATALOG: EnclosureItem[] = [
     busbarNote: 'Глубокий корпус IP65 для котельной или мастерской',
     approxPriceRub: 15800,
   },
+  {
+    id: 'iek-shrn-96',
+    brand: 'IEK',
+    series: 'ЩРН-96 / TITAN 5',
+    modules: 96,
+    rows: 4,
+    modulesPerRow: 24,
+    mounting: 'навесной',
+    ip: 'IP54',
+    material: 'металл',
+    dimensionsMm: '800×550×160',
+    tier: 'budget',
+    busbarNote: 'Просторный металлический шкаф под большой дом и автоматику',
+    approxPriceRub: 14500,
+  },
+  {
+    id: 'dkc-ram-96',
+    brand: 'DKC',
+    series: 'RAM block / ST 96M',
+    modules: 96,
+    rows: 4,
+    modulesPerRow: 24,
+    mounting: 'навесной',
+    ip: 'IP65',
+    material: 'металл',
+    dimensionsMm: '850×600×200',
+    tier: 'standard',
+    busbarNote: 'Глубина 200 мм — удобно под DIN-клеммы, БП и контроллеры',
+    approxPriceRub: 21800,
+  },
+  {
+    id: 'abb-at-108',
+    brand: 'ABB',
+    series: 'TwinLine / Mistral65 108M',
+    modules: 108,
+    rows: 6,
+    modulesPerRow: 18,
+    mounting: 'навесной',
+    ip: 'IP55',
+    material: 'металл',
+    dimensionsMm: '1100×550×225',
+    tier: 'premium',
+    busbarNote: 'Промышленный запас под умный дом, АВР и резерв',
+    approxPriceRub: 42500,
+  },
 ];
 
 export function getMatchingEnclosures(shield: ShieldConfig, analysis: ShieldAnalysis): EnclosureItem[] {
@@ -302,29 +347,38 @@ const TIER_MULTIPLIER: Record<PriceTier, number> = {
   premium: 3.1,
 };
 
-function guessBaseUnitPriceRub(item: BomItem): number {
+function guessBaseUnitPriceRub(item: BomItem, poles?: number): number {
   const cat = item.category.toLowerCase();
   const spec = item.spec.toLowerCase();
-  if (cat.includes('рубильник (вн)')) return 950;
-  if (cat.includes('перекидной') || cat.includes('авр')) return 2400;
+  const inferredPoles =
+    poles ??
+    (spec.includes('4p') ? 4 : spec.includes('3p') ? 3 : spec.includes('2p') ? 2 : spec.includes('1p') ? 1 : 0);
+  const is3or4P = inferredPoles >= 3;
+
+  if (cat.includes('рубильник (вн)')) return is3or4P ? 1450 : 950;
+  if (cat.includes('перекидной') || cat.includes('авр')) return is3or4P ? 3600 : 2400;
+  if (cat.includes('предохранитель')) return is3or4P ? 1950 : 950;
   if (cat.includes('автомат') && !cat.includes('дифавтомат')) {
-    if (spec.includes('4p')) return 1550;
-    if (spec.includes('3p')) return 1200;
-    if (spec.includes('2p')) return 800;
+    if (inferredPoles === 4) return 1550;
+    if (inferredPoles === 3) return 1200;
+    if (inferredPoles === 2) return 800;
     return 420;
   }
   if (cat.includes('узо')) {
-    if (spec.includes('-s') || spec.includes('100ма') || spec.includes('300ма')) return 4200;
-    if (spec.includes('10ма')) return 3400;
-    return 2400;
+    if (spec.includes('-s') || spec.includes('100ма') || spec.includes('300ма')) return is3or4P ? 4900 : 3900;
+    if (spec.includes('10ма')) return is3or4P ? 4400 : 3400;
+    return is3or4P ? 3200 : 2400;
   }
-  if (cat.includes('дифавтомат')) return spec.includes('10ма') ? 4100 : 2800;
-  if (cat.includes('реле напряжения')) return 2300;
+  if (cat.includes('дифавтомат')) {
+    if (is3or4P) return spec.includes('10ма') ? 5900 : 4600;
+    return spec.includes('10ма') ? 4100 : 2800;
+  }
+  if (cat.includes('реле напряжения')) return is3or4P ? 4800 : 2300;
   if (cat.includes('реле приоритета')) return 3200;
   if (cat.includes('блок питания')) return 2600;
   if (cat.includes('счётчик') || cat.includes('энергомонитор')) return spec.includes('3ф') ? 4800 : 2100;
-  if (cat.includes('узип')) return 5200;
-  if (cat.includes('контактор')) return 2200;
+  if (cat.includes('узип')) return is3or4P ? 6400 : 3800;
+  if (cat.includes('контактор')) return is3or4P ? 2600 : 1850;
   if (cat.includes('умное')) return 3800;
   if (cat.includes('кросс')) {
     if (spec.includes('×15')) return 1950;
@@ -339,16 +393,18 @@ function guessBaseUnitPriceRub(item: BomItem): number {
     if (mods <= 24) return 3200;
     if (mods <= 36) return 4900;
     if (mods <= 54) return 6900;
-    return 9800;
+    if (mods <= 72) return 9800;
+    if (mods <= 96) return 14500;
+    return 21500;
   }
-  if (cat.includes('провод')) return 145; // per meter
+  if (cat.includes('провод')) return spec.includes('16 мм') ? 290 : spec.includes('1,5 мм') ? 42 : 145; // per meter
   if (cat.includes('наконечник')) return 6; // per ferrule
-  if (cat.includes('шины')) return spec.includes('в кросс-модуле 4×n') ? 750 : 1100;
+  if (cat.includes('шины') || cat.includes('распредблок')) return spec.includes('в кросс-модуле 4×n') ? 750 : 1100;
   return 600;
 }
 
-export function estimateBomUnitPrice(item: BomItem, tier: PriceTier): number {
-  const base = guessBaseUnitPriceRub(item);
+export function estimateBomUnitPrice(item: BomItem, tier: PriceTier, poles?: number): number {
+  const base = guessBaseUnitPriceRub(item, poles);
   // Consumables scale less dramatically across brand tiers
   const isConsumable =
     item.category.toLowerCase().includes('провод') || item.category.toLowerCase().includes('наконечник');

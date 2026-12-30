@@ -117,6 +117,7 @@ const SECTION_OPTIONS = [1.5, 2.5, 4, 6, 10, 16];
 
 const MAX_HISTORY = 40;
 const SOLVED_CHALLENGES_KEY = 'electro-book:solved-challenges:v1';
+const EMPTY_FAULT_WIRE_IDS: Set<string> = new Set();
 
 interface ShieldHistoryState {
   present: ShieldConfig;
@@ -274,14 +275,6 @@ export function ShieldBuilder() {
     }
   }, [showLegend]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(SOLVED_CHALLENGES_KEY, JSON.stringify(solvedChallengeIds));
-    } catch {
-      // ignore
-    }
-  }, [solvedChallengeIds]);
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const railStageRef = useRef<HTMLDivElement | null>(null);
@@ -389,6 +382,8 @@ export function ShieldBuilder() {
       if (!s) return;
       decodeShieldParamAsync(s).then((res) => {
         if (res.ok) {
+          setActiveChallengeId(null);
+          setStashedUserHistory(null);
           commitShield(() => res.shield);
           setSelectedId(res.shield.modules[0]?.id ?? null);
           showToast(`Загружен щит по ссылке: ${res.shield.name}`);
@@ -479,6 +474,14 @@ export function ShieldBuilder() {
     }
     return solvedChallengeIds;
   }, [activeChallenge, isCurrentChallengeSolved, solvedChallengeIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SOLVED_CHALLENGES_KEY, JSON.stringify(effectiveSolvedIds));
+    } catch {
+      // ignore
+    }
+  }, [effectiveSolvedIds]);
 
   const bom = useMemo(() => generateBom(shield, analysis), [shield, analysis]);
   const matchingEnclosures = useMemo(() => getMatchingEnclosures(shield, analysis), [shield, analysis]);
@@ -866,7 +869,9 @@ export function ShieldBuilder() {
           newMod.parentRcdId = matching3pRcd.id;
         }
       } else {
-        const matchingRcd = shield.modules.find((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) <= 30);
+        const matchingRcd =
+          shield.modules.find((m) => m.kind === 'rcd' && !m.isNonDisconnectable && (m.rcdLeakageMa ?? 30) <= 30) ??
+          shield.modules.find((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) <= 30);
         if (matchingRcd) {
           newMod.parentRcdId = matchingRcd.id;
           if (matchingRcd.phase !== '3P') newMod.phase = matchingRcd.phase;
@@ -1008,6 +1013,8 @@ export function ShieldBuilder() {
           showToast(`Ошибка импорта: ${result.error}`);
           return;
         }
+        setActiveChallengeId(null);
+        setStashedUserHistory(null);
         commitShield(() => result.shield);
         setSelectedId(result.shield.modules[0]?.id ?? null);
         setPriceOverrides({});
@@ -1217,6 +1224,7 @@ export function ShieldBuilder() {
               onChange={(e) => updateShieldField('earthing', e.target.value as EarthingSystem)}
             >
               <option value="TN-C-S">TN-C-S (деление PEN)</option>
+              <option value="TN-S">TN-S (отдельный PE с этажа/ВРУ)</option>
               <option value="TT">TT (контур у дома)</option>
             </select>
           </div>
@@ -1244,7 +1252,7 @@ export function ShieldBuilder() {
                 value={shield.railCount}
                 onChange={(e) => updateShieldField('railCount', Number(e.target.value))}
               >
-                {[1, 2, 3, 4, 5].map((r) => (
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((r) => (
                   <option key={r} value={r}>
                     {r} р.
                   </option>
@@ -1707,7 +1715,7 @@ export function ShieldBuilder() {
                     <div
                       className={`busbar-strip busbar-pe ${selectedId === SYS_PE ? 'selected' : ''} ${wiringAnalysis.errorNodeIds.has(SYS_PE) || highlightNodeIds.has(SYS_PE) ? 'has-error' : ''}`}
                       data-occluder-box="1"
-                      title={`Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
+                      title={`Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : shield.earthing === 'TN-S' ? 'отдельный PE с этажа/ВРУ' : 'изолированный контур TT'})`}
                       onMouseEnter={() => setHoveredModuleId(SYS_PE)}
                       onMouseLeave={() => setHoveredModuleId((prev) => (prev === SYS_PE ? null : prev))}
                     >
@@ -1723,7 +1731,7 @@ export function ShieldBuilder() {
                       >
                         {showRailWires
                           ? `Шина PE · ${shield.earthing}`
-                          : `Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
+                          : `Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : shield.earthing === 'TN-S' ? 'отдельный PE с этажа/ВРУ' : 'изолированный контур TT'})`}
                       </button>
                       {showRailWires ? (
                         <button
@@ -1762,7 +1770,7 @@ export function ShieldBuilder() {
                       <div className="busbar-n-cells">
                         {neutralBuses.map((bus, bIdx) => {
                           const tKey = `${bus.id}::N`;
-                          const shortLabel = bus.id === SYS_N_MAIN ? 'N0' : `N${bIdx}`;
+                          const shortLabel = bus.id === SYS_N_MAIN ? 'N0' : `N${bIdx + neutralCrossSlots.size}`;
                           const parentRcd = bus.rcdId ? rcdList.find((r) => r.id === bus.rcdId) : undefined;
                           const isPending =
                             railPendingFrom?.nodeId === bus.id && railPendingFrom.terminalId === 'N';
@@ -2065,13 +2073,15 @@ export function ShieldBuilder() {
                                       </div>
                                     )}
                                     {mod.kind === 'meter' && (
-                                      <div className="din-led-screen green">
+                                      <div className={`din-led-screen green ${simActive && modLive?.status !== 'powered' ? 'is-dim' : ''}`}>
                                         {simActive
-                                          ? shield.phases === 3
-                                            ? mod.modules === 1
-                                              ? `${liveSim.activeDemandKw.toFixed(1)}`
-                                              : `${liveSim.activeDemandKw.toFixed(1)}kW`
-                                            : modLive?.voltageDisplay ?? '0V'
+                                          ? modLive?.status !== 'powered'
+                                            ? modLive?.voltageDisplay ?? '0V'
+                                            : shield.phases === 3
+                                              ? mod.modules === 1
+                                                ? `${liveSim.activeDemandKw.toFixed(1)}`
+                                                : `${liveSim.activeDemandKw.toFixed(1)}kW`
+                                              : modLive?.voltageDisplay ?? '0V'
                                           : shield.phases === 3
                                             ? mod.modules === 1
                                               ? `${analysis.totalDemandKw.toFixed(1)}`
@@ -2084,6 +2094,15 @@ export function ShieldBuilder() {
                                         {simActive && modLive?.status !== 'powered' ? '0V' : `${mod.dcOutputWatts ?? 100}W`}
                                       </div>
                                     )}
+                                    {mod.kind === 'spd' && (
+                                      <div
+                                        className={`din-spd-indicator ${simActive && modLive?.status !== 'powered' ? 'is-unpowered' : ''}`}
+                                        title="Окно состояния картриджа УЗИП (зелёное — исправен, красное — подлежит замене)"
+                                      >
+                                        <span className="din-spd-window" />
+                                        <span>OK</span>
+                                      </div>
+                                    )}
                                     {mod.kind === 'cross_module' && (
                                       <div className="din-subtag">
                                         {mod.crossMode === 'neutrals' ? 'N1·N2·N3·N4' : 'L1·L2·L3·N'}
@@ -2094,7 +2113,7 @@ export function ShieldBuilder() {
                                     )}
                                     {simActive && isTripped && (
                                       <span className="din-sim-badge is-trip">
-                                        {modLive?.status === 'overvoltage_trip' ? '>255В!' : '⚡ TRIP!'}
+                                        {modLive?.status === 'overvoltage_trip' ? (modLive.voltageDisplay ?? '>255V!') : '⚡ TRIP!'}
                                       </span>
                                     )}
                                     {simActive && modLive?.status === 'coil_off' && (
@@ -2103,7 +2122,7 @@ export function ShieldBuilder() {
                                   </div>
 
                                   {/* Sibling toggle control — NEVER nested inside another button */}
-                                  {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu'].includes(mod.kind) && (
+                                  {!['voltage_relay', 'meter', 'cross_module', 'terminals', 'dc_psu', 'spd'].includes(mod.kind) && (
                                     <div className="din-toggle-area">
                                       {(mod.kind === 'rcd' || mod.kind === 'rcbo') && (
                                         <button
@@ -2114,12 +2133,13 @@ export function ShieldBuilder() {
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             setSelectedId(mod.id);
-                                            const rcdPowered = !simActive || modLive?.hasPhase;
+                                            const rcdPowered =
+                                              !simActive || (Boolean(modLive?.hasPhase) && Boolean(modLive?.hasNeutral) && mod.enabled !== false);
                                             if (rcdPowered) {
                                               updateModule(mod.id, { enabled: false });
                                               showToast(`Кнопка TEST: УЗО «${mod.label}» сработало — защита исправна!`);
                                             } else {
-                                              showToast(`Кнопка TEST не сработала: на УЗО «${mod.label}» нет питания!`);
+                                              showToast(`Кнопка TEST не сработала: проверьте фазу, ноль и положение рычага на УЗО «${mod.label}»!`);
                                             }
                                           }}
                                         >
@@ -2426,7 +2446,7 @@ export function ShieldBuilder() {
                 wires={wiresList}
                 visibleWires={visibleRailWires}
                 wiringAnalysis={wiringAnalysis}
-                faultWireIds={liveSim.faultWireIds}
+                faultWireIds={simActive ? liveSim.faultWireIds : EMPTY_FAULT_WIRE_IDS}
                 selectedWireId={selectedWireId}
                 highlightFinding={highlightFinding}
                 onSelectWire={(id) => setSelectedWireId(id)}
@@ -2500,11 +2520,26 @@ export function ShieldBuilder() {
                   {selectedModule.kind === 'rcd' && (() => {
                     const kids = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === selectedModule.id);
                     const totalA = kids.reduce((acc, k) => acc + k.ratedCurrent, 0);
+                    const is4p = selectedModule.poles >= 3 || selectedModule.phase === '3P';
+                    const phaseSums = is4p
+                      ? (['L1', 'L2', 'L3'] as const).map((ph) => ({
+                          ph,
+                          sum: kids.reduce(
+                            (acc, k) => acc + (k.phase === ph || k.phase === '3P' ? k.ratedCurrent : 0),
+                            0,
+                          ),
+                        }))
+                      : [];
+                    const maxPhaseSum = phaseSums.length > 0 ? Math.max(...phaseSums.map((p) => p.sum)) : 0;
                     return (
                       <div className="inspector-live-strip mono">
                         <span>
                           Подключено автоматов: <strong>{kids.length} шт.</strong>
-                          {kids.length > 0 ? ` (сумма ${totalA} А)` : ' — привяжите линии в их инспекторе'}
+                          {kids.length > 0
+                            ? is4p
+                              ? ` (${phaseSums.map((p) => `${p.ph}: ${p.sum}А`).join(' · ')}, макс. ${maxPhaseSum} А на фазу)`
+                              : ` (сумма ${totalA} А)`
+                            : ' — привяжите линии в их инспекторе'}
                         </span>
                       </div>
                     );
@@ -2769,8 +2804,19 @@ export function ShieldBuilder() {
                             value={selectedModule.poles}
                             onChange={(e) => {
                               const p = Number(e.target.value) as 1 | 2 | 3 | 4;
+                              const nextWidth =
+                                p === 4
+                                  ? selectedModule.kind === 'contactor'
+                                    ? 3
+                                    : 4
+                                  : p === 3
+                                    ? 3
+                                    : p === 2
+                                      ? 2
+                                      : Math.min(2, selectedModule.modules);
                               updateModule(selectedModule.id, {
                                 poles: p,
+                                modules: nextWidth,
                                 phase: p >= 3 ? '3P' : selectedModule.phase === '3P' ? 'L1' : selectedModule.phase,
                               });
                             }}
@@ -2817,11 +2863,15 @@ export function ShieldBuilder() {
                       value={selectedModule.ratedCurrent}
                       onChange={(e) => updateModule(selectedModule.id, { ratedCurrent: Number(e.target.value) })}
                     >
-                      {[2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100].map((a) => (
-                        <option key={a} value={a}>
-                          {a} А
-                        </option>
-                      ))}
+                      {Array.from(
+                        new Set([2, 4, 6, 10, 16, 20, 24, 25, 32, 40, 50, 60, 63, 80, 100, selectedModule.ratedCurrent]),
+                      )
+                        .sort((a, b) => a - b)
+                        .map((a) => (
+                          <option key={a} value={a}>
+                            {a} А
+                          </option>
+                        ))}
                     </select>
                   </div>
 
@@ -2979,8 +3029,12 @@ export function ShieldBuilder() {
                         >
                           <option value={230}>230 В AC</option>
                           <option value={400}>400 В AC</option>
-                          <option value={24}>24 В DC</option>
-                          <option value={12}>12 В DC</option>
+                          {selectedModule.kind === 'mcb' && (
+                            <>
+                              <option value={24}>24 В DC</option>
+                              <option value={12}>12 В DC</option>
+                            </>
+                          )}
                         </select>
                       </div>
                     </>
@@ -3006,23 +3060,27 @@ export function ShieldBuilder() {
                     </div>
                   )}
 
-                  {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo') && (
+                  {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo' || selectedModule.kind === 'rcd') && (
                     <div className="full" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selectedModule.isWetZone)}
-                          onChange={(e) => updateModule(selectedModule.id, { isWetZone: e.target.checked })}
-                        />
-                        Влажная зона (ванная, бойлер, улица)
-                      </label>
+                      {(selectedModule.kind === 'mcb' || selectedModule.kind === 'rcbo') && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedModule.isWetZone)}
+                            onChange={(e) => updateModule(selectedModule.id, { isWetZone: e.target.checked })}
+                          />
+                          Влажная зона (ванная, бойлер, улица)
+                        </label>
+                      )}
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
                         <input
                           type="checkbox"
                           checked={Boolean(selectedModule.isNonDisconnectable)}
                           onChange={(e) => updateModule(selectedModule.id, { isNonDisconnectable: e.target.checked })}
                         />
-                        Неотключаемая линия (мимо мастер-выключателя)
+                        {selectedModule.kind === 'rcd'
+                          ? 'Неотключаемая группа УЗО (мимо мастер-выключателя)'
+                          : 'Неотключаемая линия (мимо мастер-выключателя)'}
                       </label>
                       {selectedModule.kind === 'mcb' && (
                         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
@@ -3206,7 +3264,10 @@ export function ShieldBuilder() {
             ) : selectedBus ? (() => {
               const isNeutral = selectedBus.kind === 'n_main' || selectedBus.kind === 'n_rcd';
               const nBusIdx = neutralBuses.findIndex((b) => b.id === selectedBus.id);
-              const nShort = selectedBus.kind === 'n_main' ? 'N0' : `N${Math.max(1, nBusIdx)}`;
+              const nShort =
+                selectedBus.kind === 'n_main'
+                  ? 'N0'
+                  : `N${Math.max(1, nBusIdx) + neutralCrossSlots.size}`;
               const parentRcd = selectedBus.rcdId
                 ? rcdList.find((r) => r.id === selectedBus.rcdId)
                 : undefined;
@@ -3237,11 +3298,13 @@ export function ShieldBuilder() {
 
               const summaryText =
                 selectedBus.kind === 'incomer'
-                  ? `Точка входа питающего кабеля со щита учёта/ВРУ (${shield.phases === 3 ? 'фазы L1, L2, L3' : 'фаза L1'} и ${shield.earthing === 'TN-C-S' ? 'совмещённый PEN-проводник' : 'рабочий ноль N'}).`
+                  ? `Точка входа питающего кабеля со щита учёта/ВРУ (${shield.phases === 3 ? 'фазы L1, L2, L3' : 'фаза L1'}${shield.earthing === 'TN-C-S' ? ' и совмещённый PEN-проводник' : shield.earthing === 'TN-S' ? ', рабочий ноль N и отдельный защитный PE' : ' и рабочий ноль N'}).`
                   : selectedBus.kind === 'pe'
                     ? shield.earthing === 'TN-C-S'
                       ? 'В системе TN-C-S здесь (до вводного рубильника ВН/АВ) выполняется разделение PEN на защитный PE и рабочий N (ПУЭ п. 1.7.135). Все жёлто-зелёные жилы PE отходят только отсюда.'
-                      : 'В системе TT эта шина подключена только к собственному контуру заземления у дома и гальванически не связана с рабочим нулём сети (ПУЭ п. 1.7.59).'
+                      : shield.earthing === 'TN-S'
+                        ? 'В системе TN-S защитный проводник PE приходит отдельно от этажного щита/ВРУ уже после разделения PEN. Все жёлто-зелёные жилы PE линий подключаются сюда.'
+                        : 'В системе TT эта шина подключена только к собственному контуру заземления у дома и гальванически не связана с рабочим нулём сети (ПУЭ п. 1.7.59).'
                     : selectedBus.kind === 'n_main'
                       ? 'Главная (вводная) нулевая шина на отдельном пластиковом изоляторе. Используется только ДО групповых УЗО — для питания входов самих УЗО, дифавтоматов, реле напряжения и цепей без группового УЗО.'
                       : `Отдельная изолированная нулевая шина конкретно для УЗО «${parentRcd?.label ?? selectedBus.label}». Через неё возвращается рабочий ток ТОЛЬКО тех линий, которые подключены к этому УЗО.`;
@@ -3250,7 +3313,9 @@ export function ShieldBuilder() {
                 selectedBus.kind === 'incomer'
                   ? shield.earthing === 'TN-C-S'
                     ? 'В TN-C-S проводник PEN заводится СНАЧАЛА на шину PE (ГЗШ), и уже от неё перемычкой идёт на главную шину N0 (ПУЭ п. 1.7.131, 1.7.145).'
-                    : 'В TT рабочий ноль N с ввода идёт на вводной рубильник/АВ (с разрывом нуля: 4P для 3Ф, 2P для 1Ф), а затем на шину N0. Соединять N и PE в щите TT запрещено!'
+                    : shield.earthing === 'TN-S'
+                      ? 'В TN-S защитный проводник PE сразу заводится на шину PE, а рабочий ноль N — через вводной аппарат на шину N0. Повторно соединять N и PE в квартирном/внутреннем щите ЗАПРЕЩЕНО (ПУЭ п. 1.7.135)!'
+                      : 'В TT рабочий ноль N с ввода идёт на вводной рубильник/АВ (с разрывом нуля: 4P для 3Ф, 2P для 1Ф), а затем на шину N0. Соединять N и PE в щите TT запрещено!'
                   : selectedBus.kind === 'pe'
                     ? 'Защитный проводник PE нельзя рвать никакими автоматами, рубильниками или УЗО (ПУЭ п. 1.7.145). Все жилы PE розеток, света и корпусов собираются на эту шину.'
                     : selectedBus.kind === 'n_main'
@@ -3286,7 +3351,14 @@ export function ShieldBuilder() {
                       )}
                       {selectedBus.kind === 'pe' && (
                         <>
-                          <span>Схема: <strong>{shield.earthing}</strong> · {shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'свой контур, связь с N запрещена'}</span>
+                          <span>
+                            Схема: <strong>{shield.earthing}</strong> ·{' '}
+                            {shield.earthing === 'TN-C-S'
+                              ? 'деление PEN до ВН'
+                              : shield.earthing === 'TN-S'
+                                ? 'отдельный PE, повторная связь с N запрещена'
+                                : 'свой контур, связь с N запрещена'}
+                          </span>
                           <span>Сечение перемычки: <strong>ПуГВ {analysis.recommendedInternalWireMm2} мм²</strong></span>
                         </>
                       )}
@@ -3313,7 +3385,12 @@ export function ShieldBuilder() {
                       <div>
                         <strong>Почему шины нарисованы раздельно:</strong> синие блоки{' '}
                         <span className="mono">
-                          N0{neutralBuses.length > 1 ? ` | N1–N${neutralBuses.length - 1}` : ''}
+                          N0
+                          {neutralBuses.length === 2
+                            ? ` | N${1 + neutralCrossSlots.size}`
+                            : neutralBuses.length > 2
+                              ? ` | N${1 + neutralCrossSlots.size}–N${neutralBuses.length - 1 + neutralCrossSlots.size}`
+                              : ''}
                         </span>{' '}
                         — это <strong>разные изолированные шинки</strong>, закреплённые на общем пластиковом
                         держателе. Между собой они электрически <strong>НЕ соединены</strong>!
@@ -3408,7 +3485,7 @@ export function ShieldBuilder() {
                       </div>
                       <div className="bus-map-list">
                         {neutralBuses.map((bus, idx) => {
-                          const code = bus.id === SYS_N_MAIN ? 'N0' : `N${idx}`;
+                          const code = bus.id === SYS_N_MAIN ? 'N0' : `N${idx + neutralCrossSlots.size}`;
                           const rcd = bus.rcdId ? rcdList.find((r) => r.id === bus.rcdId) : undefined;
                           const desc =
                             bus.kind === 'n_main'
@@ -3861,9 +3938,21 @@ export function ShieldBuilder() {
                     return (
                       <tr key={item.key}>
                         <td><strong>{item.category}</strong></td>
-                        <td className="mono">{item.spec}</td>
+                        <td className="mono">
+                          <div>{item.spec}</div>
+                          {item.note && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)', marginTop: 2, fontFamily: 'var(--font-sans)' }}>
+                              {item.note}
+                            </div>
+                          )}
+                        </td>
                         <td className="mono">{item.modulesEach > 0 ? `${item.modulesEach * item.qty} M` : '—'}</td>
-                        <td className="mono"><strong>{item.qty}</strong></td>
+                        <td className="mono">
+                          <strong>{item.qty}</strong>{' '}
+                          <span style={{ color: 'var(--ink-muted)', fontSize: '0.76rem' }}>
+                            {item.category === 'Монтажный провод' ? 'м' : 'шт.'}
+                          </span>
+                        </td>
                         <td>
                           <input
                             type="number"

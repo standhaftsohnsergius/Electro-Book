@@ -18,10 +18,10 @@ function phaseStroke(phase: DinModule['phase']): string {
   }
 }
 
-function formatCableSpec(mod: DinModule, shield: ShieldConfig, isMeteringIncomer: boolean): string {
+function formatCableSpec(mod: DinModule, isMeteringIncomer: boolean): string {
   if (!mod.cableSection) return '—';
   if (mod.supplyVoltage === 12 || mod.supplyVoltage === 24) return `2×${mod.cableSection}`;
-  if (isMeteringIncomer && shield.earthing === 'TN-C-S' && mod.poles === 3) return `4×${mod.cableSection}`;
+  if (isMeteringIncomer && mod.poles === 3) return `4×${mod.cableSection}`;
   return `${mod.poles >= 3 ? '5' : '3'}×${mod.cableSection}`;
 }
 
@@ -41,17 +41,24 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
       )
     : undefined;
 
+  const hasMasterContactor = shield.modules.some((m) => m.kind === 'contactor');
+  const vrModules = shield.modules.filter((m) => m.kind === 'voltage_relay');
+  const useParallelVrs = vrModules.length > 1 && vrModules.every((v) => v.poles <= 2);
+
   // Series upstream chain (electrically in series along main supply feeder)
-  const upstreamSeries = [
-    ...shield.modules.filter((m) => m.kind === 'load_switch'),
-    ...(meteringIncomer ? [meteringIncomer] : []),
-    ...shield.modules.filter((m) => m.kind === 'meter' && m.poles >= 3 && m.modules > 2),
-    ...shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) >= 100),
-    ...shield.modules.filter((m) => m.kind === 'ats'),
-    ...shield.modules.filter((m) => m.kind === 'voltage_relay'),
-    ...shield.modules.filter((m) => m.kind === 'priority_relay'),
-    ...shield.modules.filter((m) => m.kind === 'cross_module' && m.crossMode !== 'neutrals'),
-    ...shield.modules.filter((m) => m.kind === 'contactor'),
+  type UpstreamItem = { kind: 'single'; dev: DinModule } | { kind: 'vr_row'; devs: DinModule[] };
+  const upstreamChain: UpstreamItem[] = [
+    ...shield.modules.filter((m) => m.kind === 'load_switch').map((dev) => ({ kind: 'single' as const, dev })),
+    ...(meteringIncomer ? [{ kind: 'single' as const, dev: meteringIncomer }] : []),
+    ...shield.modules.filter((m) => m.kind === 'meter' && m.poles >= 3 && m.modules > 2).map((dev) => ({ kind: 'single' as const, dev })),
+    ...shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) >= 100).map((dev) => ({ kind: 'single' as const, dev })),
+    ...shield.modules.filter((m) => m.kind === 'ats').map((dev) => ({ kind: 'single' as const, dev })),
+    ...(useParallelVrs
+      ? [{ kind: 'vr_row' as const, devs: vrModules }]
+      : vrModules.map((dev) => ({ kind: 'single' as const, dev }))),
+    ...shield.modules.filter((m) => m.kind === 'priority_relay').map((dev) => ({ kind: 'single' as const, dev })),
+    ...shield.modules.filter((m) => m.kind === 'cross_module' && m.crossMode !== 'neutrals').map((dev) => ({ kind: 'single' as const, dev })),
+    ...shield.modules.filter((m) => m.kind === 'contactor').map((dev) => ({ kind: 'single' as const, dev })),
   ];
 
   // Parallel side-tap devices (NOT in series on main 230/400V feeder!)
@@ -78,6 +85,8 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
     sub: string;
     rcd?: DinModule;
     nSlotText?: string;
+    isNonDisconnectable?: boolean;
+    isDcGroup?: boolean;
     lines: DinModule[];
   }
 
@@ -91,21 +100,48 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
       sub: `${rcd.ratedCurrent}А/${rcd.rcdLeakageMa ?? 30}мА ${rcd.rcdType ?? 'A'}`,
       rcd,
       nSlotText: slot ? `N${slot.slotIndex} (4×N)` : undefined,
+      isNonDisconnectable: Boolean(rcd.isNonDisconnectable),
       lines: children,
     });
   }
 
-  const directLines = outgoingAll.filter(
+  const directAll = outgoingAll.filter(
     (m) => m.kind !== 'mcb' || !m.parentRcdId || !rcdIds.has(m.parentRcdId),
   );
-  if (directLines.length > 0) {
+  const dcLines = directAll.filter((m) => m.kind === 'mcb' && (m.supplyVoltage === 12 || m.supplyVoltage === 24));
+  const acDirectLines = directAll.filter((m) => !(m.kind === 'mcb' && (m.supplyVoltage === 12 || m.supplyVoltage === 24)));
+  const ndDirectLines = hasMasterContactor ? acDirectLines.filter((m) => m.isNonDisconnectable) : [];
+  const normDirectLines = hasMasterContactor ? acDirectLines.filter((m) => !m.isNonDisconnectable) : acDirectLines;
+
+  if (ndDirectLines.length > 0) {
+    groups.push({
+      id: 'direct-nd-group',
+      title: 'Неоткл. 24/7 (до КМ)',
+      sub: 'Мимо мастер-выключателя',
+      isNonDisconnectable: true,
+      lines: ndDirectLines,
+    });
+  }
+  if (normDirectLines.length > 0) {
     groups.push({
       id: 'direct-group',
       title: 'Прямые / АВДТ / Автоматика',
       sub: 'Своя дифзащита или доп. цепи',
-      lines: directLines,
+      lines: normDirectLines,
     });
   }
+  if (dcLines.length > 0) {
+    groups.push({
+      id: 'dc-group',
+      title: 'Цепи 12/24 В DC (от БП)',
+      sub: 'Вторичная сторона DIN-БП',
+      isDcGroup: true,
+      lines: dcLines,
+    });
+  }
+
+  // Order 24/7 groups first (on the left) so their upstream tap above KM never crosses normal groups
+  groups.sort((a, b) => Number(Boolean(b.isNonDisconnectable)) - Number(Boolean(a.isNonDisconnectable)));
 
   const colW = 108;
   const groupGap = 28;
@@ -140,18 +176,23 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
 
   const upstreamYStart = 88;
   const upstreamRowH = 44;
-  const upstreamRows = Math.max(1, upstreamSeries.length, parallelTaps.length + 1);
+  const upstreamRows = Math.max(1, upstreamChain.length, parallelTaps.length + 1);
+  const kmRowIdx = upstreamChain.findIndex((item) => item.kind === 'single' && item.dev.kind === 'contactor');
+  const kmTapY = kmRowIdx >= 0 ? upstreamYStart + 26 + kmRowIdx * upstreamRowH - 22 : -1;
   const mainBusY = upstreamYStart + upstreamRows * upstreamRowH + 44;
   const groupBusY = mainBusY + 112;
   const lineBottomY = groupBusY + 218;
   const stampY = lineBottomY + 28;
   const svgH = stampY + 94;
 
+  const normalPositions = groupPositions.filter((gp) => !(hasMasterContactor && gp.group.isNonDisconnectable) && !gp.group.isDcGroup);
+  const ndPositions = groupPositions.filter((gp) => hasMasterContactor && gp.group.isNonDisconnectable);
+  const busTargetPositions = normalPositions.length > 0 ? normalPositions : groupPositions;
   const busLeftX =
-    groupPositions.length > 0 ? Math.min(centerMainX - 20, groupPositions[0].centerX) : centerMainX - 60;
+    busTargetPositions.length > 0 ? Math.min(centerMainX - 20, busTargetPositions[0].centerX) : centerMainX - 60;
   const busRightX =
-    groupPositions.length > 0
-      ? Math.max(centerMainX + 20, groupPositions[groupPositions.length - 1].centerX)
+    busTargetPositions.length > 0
+      ? Math.max(centerMainX + 20, busTargetPositions[busTargetPositions.length - 1].centerX)
       : centerMainX + 60;
 
   const neutralSummary =
@@ -230,7 +271,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
             {`Ввод ${shield.incomerCurve}${shield.incomerRating} (${shield.phases === 3 ? '3×' : ''}${shield.incomerRating} А)`}
           </text>
 
-          {/* Earthing symbol — TN-C-S bonded before switch; TT strictly isolated local electrode */}
+          {/* Earthing symbol — TN-C-S bonded before switch; TN-S separate PE from riser; TT isolated local electrode */}
           {shield.earthing === 'TN-C-S' ? (
             <g transform={`translate(${centerMainX - 248}, 60)`}>
               <line x1="0" y1="14" x2="246" y2="14" stroke="#1d8a4b" strokeWidth="1.6" strokeDasharray="5,3" />
@@ -240,6 +281,20 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
               <line x1="-3.5" y1="38" x2="3.5" y2="38" stroke="#1d8a4b" strokeWidth="2" />
               <text x="12" y="9" fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="700" fill="#15803d">
                 PEN → PE + N (ГЗШ до ВН)
+              </text>
+            </g>
+          ) : shield.earthing === 'TN-S' ? (
+            <g transform={`translate(${centerMainX - 248}, 60)`}>
+              <line x1="0" y1="14" x2="180" y2="14" stroke="#1d8a4b" strokeWidth="1.6" />
+              <line x1="0" y1="14" x2="0" y2="28" stroke="#1d8a4b" strokeWidth="2" />
+              <line x1="-11" y1="28" x2="11" y2="28" stroke="#1d8a4b" strokeWidth="2" />
+              <line x1="-7" y1="33" x2="7" y2="33" stroke="#1d8a4b" strokeWidth="2" />
+              <line x1="-3.5" y1="38" x2="3.5" y2="38" stroke="#1d8a4b" strokeWidth="2" />
+              <text x="12" y="9" fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="700" fill="#15803d">
+                PE (из этажного щита / ВРУ)
+              </text>
+              <text x="12" y="27" fontFamily="JetBrains Mono, monospace" fontSize="8.3" fill="#475569">
+                Раздельно с N, без деления PEN
               </text>
             </g>
           ) : (
@@ -257,9 +312,44 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
             </g>
           )}
 
-          {/* Series upstream devices chain */}
-          {upstreamSeries.map((dev, idx) => {
+          {/* Series upstream devices chain (with parallel horizontal row for multiple 1P voltage relays) */}
+          {upstreamChain.map((item, idx) => {
             const y = upstreamYStart + 26 + idx * upstreamRowH;
+            if (item.kind === 'vr_row') {
+              const step = 62;
+              const totalW = (item.devs.length - 1) * step;
+              const startX = centerMainX - totalW / 2;
+              return (
+                <g key="vr-parallel-row">
+                  <line x1={startX} y1={y - 17} x2={startX + totalW} y2={y - 17} stroke="#1e2d3d" strokeWidth="1.6" />
+                  <line x1={startX} y1={y + 17} x2={startX + totalW} y2={y + 17} stroke="#1e2d3d" strokeWidth="1.6" />
+                  {item.devs.map((vr, vIdx) => {
+                    const vx = startX + vIdx * step;
+                    const pCol = phaseStroke(vr.phase);
+                    return (
+                      <g key={vr.id}>
+                        <line x1={vx} y1={y - 17} x2={vx} y2={y + 17} stroke={pCol} strokeWidth="1.5" />
+                        <rect x={vx - 26} y={y - 12} width="52" height="24" rx="3" fill="#f8fafc" stroke={pCol} strokeWidth="1.5" />
+                        <text x={vx} y={y - 1} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="7.4" fontWeight="700" fill={pCol}>
+                          {`KV ${vr.phase}`}
+                        </text>
+                        <text x={vx} y={y + 9} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="7.2" fill="#0f172a">
+                          {`${vr.ratedCurrent}А`}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <text x={startX - 34} y={y + 4} textAnchor="end" fontFamily="sans-serif" fontSize="9.5" fill="#334155">
+                    РН по фазам
+                  </text>
+                  <text x={startX + totalW + 34} y={y + 4} fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="700" fill="#0f172a">
+                    {`${item.devs.length}×1Ф (независимо)`}
+                  </text>
+                </g>
+              );
+            }
+
+            const dev = item.dev;
             const code =
               dev.kind === 'load_switch' ? 'QS' :
               dev.kind === 'mcb' ? 'QF' :
@@ -306,6 +396,53 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
             );
           })}
 
+          {/* Non-disconnectable 24/7 tap taken UPSTREAM of master contactor KM */}
+          {hasMasterContactor && kmTapY > 0 && ndPositions.length > 0 && (
+            <g>
+              <circle cx={centerMainX} cy={kmTapY} r="3.5" fill="#c2410c" />
+              <line
+                x1={centerMainX}
+                y1={kmTapY}
+                x2={ndPositions[0].centerX}
+                y2={kmTapY}
+                stroke="#c2410c"
+                strokeWidth="2"
+                strokeDasharray="6,3"
+              />
+              <line
+                x1={ndPositions[0].centerX}
+                y1={kmTapY}
+                x2={ndPositions[ndPositions.length - 1].centerX}
+                y2={kmTapY}
+                stroke="#c2410c"
+                strokeWidth="2"
+                strokeDasharray="6,3"
+              />
+              <text
+                x={ndPositions[0].centerX}
+                y={kmTapY - 6}
+                fontFamily="JetBrains Mono, monospace"
+                fontSize="8.5"
+                fontWeight="700"
+                fill="#c2410c"
+              >
+                Шина 24/7 (до контактора КМ)
+              </text>
+              {ndPositions.map((np) => (
+                <line
+                  key={`nd-drop-${np.group.id}`}
+                  x1={np.centerX}
+                  y1={kmTapY}
+                  x2={np.centerX}
+                  y2={mainBusY + 20}
+                  stroke="#c2410c"
+                  strokeWidth="1.8"
+                  strokeDasharray="5,3"
+                />
+              ))}
+            </g>
+          )}
+
           {/* Parallel side-tap devices (SPD, CT meter, DC PSU) tapped horizontally from feeder */}
           {parallelTaps.map((dev, idx) => {
             const tapY = upstreamYStart + 36 + idx * 48;
@@ -324,7 +461,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                   {formatModuleCode(dev)}
                 </text>
                 <text x={boxX + 42} y={tapY + 10} fontFamily="sans-serif" fontSize="8.2" fill="#475569">
-                  {dev.kind === 'spd' ? 'параллельно → PE' : dev.kind === 'dc_psu' ? 'питание 12/24V DC' : 'без разрыва шин'}
+                  {dev.kind === 'spd' ? 'параллельно (до УЗО) → PE' : dev.kind === 'dc_psu' ? 'питание 12/24V DC' : 'без разрыва шин'}
                 </text>
                 {dev.kind === 'spd' && (
                   <g transform={`translate(${boxX + 174}, ${tapY})`}>
@@ -339,7 +476,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
           })}
 
           {/* Main distribution busbar */}
-          {groupPositions.length > 0 && (
+          {groupPositions.length > 0 && normalPositions.length > 0 && (
             <>
               <line
                 x1={busLeftX}
@@ -349,7 +486,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                 stroke="#1e2d3d"
                 strokeWidth="3.5"
               />
-              <text x="20" y={mainBusY - 8} fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="700" fill="#475569">
+              <text x={busLeftX} y={mainBusY - 8} fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="700" fill="#475569">
                 {`Шина L${shield.phases === 3 ? '1/L2/L3' : '1'} + N (ПуГВ ${analysis.recommendedInternalWireMm2} мм²) · ${neutralSummary}`}
               </text>
             </>
@@ -360,13 +497,24 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
             const busStart = lineXs[0];
             const busEnd = lineXs[lineXs.length - 1];
             const hasRcd = Boolean(group.rcd);
+            const isNdBranch = hasMasterContactor && Boolean(group.isNonDisconnectable);
+            const isDcBranch = Boolean(group.isDcGroup);
+            const branchStroke = isDcBranch ? '#b45309' : isNdBranch ? '#c2410c' : hasRcd ? phaseStroke(group.rcd!.phase) : '#1e2d3d';
 
             return (
               <g key={group.id}>
-                {/* Vertical drop from main bus to group */}
-                <line x1={centerX} y1={mainBusY} x2={centerX} y2={groupBusY} stroke={hasRcd ? phaseStroke(group.rcd!.phase) : '#1e2d3d'} strokeWidth="2" />
+                {/* Vertical drop from main bus (or 24/7 tap above KM) to group */}
+                <line
+                  x1={centerX}
+                  y1={isNdBranch && kmTapY > 0 ? mainBusY + 20 : mainBusY}
+                  x2={centerX}
+                  y2={groupBusY}
+                  stroke={branchStroke}
+                  strokeWidth="2"
+                  strokeDasharray={isDcBranch ? '5,3' : undefined}
+                />
 
-                {/* Group RCD block or direct label pill (opaque background prevents vertical wire slicing text) */}
+                {/* Group RCD block or direct label pill */}
                 {hasRcd ? (
                   <g>
                     <rect
@@ -375,14 +523,14 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                       width="72"
                       height="38"
                       rx="4"
-                      fill="#eff6ff"
-                      stroke="#1d4ed8"
+                      fill={isNdBranch ? '#fff7ed' : '#eff6ff'}
+                      stroke={isNdBranch ? '#c2410c' : '#1d4ed8'}
                       strokeWidth="1.8"
                     />
-                    <text x={centerX} y={mainBusY + 35} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="800" fill="#1e3a8a">
+                    <text x={centerX} y={mainBusY + 35} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="9.5" fontWeight="800" fill={isNdBranch ? '#9a3412' : '#1e3a8a'}>
                       {`УЗО ${group.rcd!.ratedCurrent}А`}
                     </text>
-                    <text x={centerX} y={mainBusY + 49} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="8.3" fontWeight="700" fill="#1d4ed8">
+                    <text x={centerX} y={mainBusY + 49} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="8.3" fontWeight="700" fill={isNdBranch ? '#c2410c' : '#1d4ed8'}>
                       {`${group.rcd!.rcdLeakageMa ?? 30}мА ${group.rcd!.rcdType ?? 'A'}`}
                     </text>
                     <rect x={centerX - 66} y={mainBusY + 64} width="132" height={group.nSlotText ? 28 : 16} rx="3" fill="#ffffff" stroke="#cbd5e1" strokeWidth="0.8" />
@@ -397,7 +545,16 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                   </g>
                 ) : (
                   <g>
-                    <rect x={centerX - 88} y={mainBusY + 40} width="176" height="22" rx="4" fill="#ffffff" stroke="#94a3b8" strokeWidth="1" />
+                    <rect
+                      x={centerX - 88}
+                      y={mainBusY + 40}
+                      width="176"
+                      height="22"
+                      rx="4"
+                      fill={isDcBranch ? '#fef9c3' : isNdBranch ? '#fff7ed' : '#ffffff'}
+                      stroke={isDcBranch ? '#ca8a04' : isNdBranch ? '#c2410c' : '#94a3b8'}
+                      strokeWidth="1"
+                    />
                     <text x={centerX} y={mainBusY + 54} textAnchor="middle" fontFamily="sans-serif" fontSize="9.2" fontWeight="700" fill="#334155">
                       {group.title}
                     </text>
@@ -405,17 +562,17 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                 )}
 
                 {/* Group busbar */}
-                <line x1={busStart - 16} y1={groupBusY} x2={busEnd + 16} y2={groupBusY} stroke={hasRcd ? '#1d4ed8' : '#334155'} strokeWidth="2.5" />
+                <line x1={busStart - 16} y1={groupBusY} x2={busEnd + 16} y2={groupBusY} stroke={isDcBranch ? '#ca8a04' : isNdBranch ? '#c2410c' : hasRcd ? '#1d4ed8' : '#334155'} strokeWidth="2.5" />
 
-                {/* Outgoing branches — arrow ends at groupBusY+72, ALL text stacked cleanly below arrow */}
+                {/* Outgoing branches */}
                 {group.lines.map((line, lIdx) => {
                   const x = lineXs[lIdx];
-                  const col = phaseStroke(line.phase);
+                  const col = isDcBranch ? '#b45309' : phaseStroke(line.phase);
                   const isRcbo = line.kind === 'rcbo';
                   const isAux = line.kind === 'smart_relay' || line.kind === 'terminals';
                   const shortName = line.label.length > 15 ? `${line.label.slice(0, 14)}…` : line.label;
                   const ratingText = isRcbo
-                    ? `ДИФ ${line.curve ?? 'B'}${line.ratedCurrent}${line.poles >= 3 ? ` ${line.poles}P` : ''}`
+                    ? `ДИФ ${line.curve ?? 'C'}${line.ratedCurrent}${line.poles >= 3 ? ` ${line.poles}P` : ''}`
                     : line.kind === 'smart_relay'
                       ? `SMART ${line.ratedCurrent}А`
                       : line.kind === 'terminals'
@@ -425,7 +582,6 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                   return (
                     <g key={line.id}>
                       <line x1={x} y1={groupBusY} x2={x} y2={groupBusY + 24} stroke={col} strokeWidth="1.6" />
-                      {/* Breaker / device symbol */}
                       <rect
                         x={x - 10}
                         y={groupBusY + 24}
@@ -446,17 +602,14 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                       {isRcbo && (
                         <circle cx={x} cy={groupBusY + 48} r="2.8" fill="none" stroke="#1d4ed8" strokeWidth="1.2" />
                       )}
-                      {/* Short arrow tail (stops BEFORE text stack!) */}
                       <line x1={x} y1={groupBusY + 56} x2={x} y2={groupBusY + 70} stroke={col} strokeWidth="1.6" />
                       <polygon points={`${x - 3.5},${groupBusY + 66} ${x + 3.5},${groupBusY + 66} ${x},${groupBusY + 74}`} fill={col} />
 
-                      {/* Phase badge */}
                       <rect x={x - 13} y={groupBusY + 6} width="26" height="12" rx="3" fill={col} />
                       <text x={x} y={groupBusY + 15} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="7.5" fontWeight="700" fill="#ffffff">
-                        {line.phase}
+                        {isDcBranch ? `${line.supplyVoltage}V` : line.phase}
                       </text>
 
-                      {/* Clean text stack BELOW arrow tip (zero vertical wire overlap!) */}
                       <text x={x} y={groupBusY + 90} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="9.2" fontWeight="800" fill="#0f172a">
                         {ratingText}
                       </text>
@@ -466,7 +619,7 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
                         </text>
                       )}
                       <text x={x} y={groupBusY + (isRcbo ? 114 : 104)} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="8.2" fill="#475569">
-                        {formatCableSpec(line, shield, line.id === meteringIncomer?.id)}
+                        {formatCableSpec(line, line.id === meteringIncomer?.id)}
                       </text>
                       {line.powerKw ? (
                         <text x={x} y={groupBusY + (isRcbo ? 126 : 116)} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="8.2" fill="#475569">
@@ -501,9 +654,22 @@ export function SingleLineDiagram({ shield, analysis }: SingleLineDiagramProps) 
           })}
 
           {groups.length === 0 && (
-            <text x={centerMainX} y={mainBusY + 50} textAnchor="middle" fontFamily="sans-serif" fontSize="13" fill="#64748b">
-              Добавьте автоматы, УЗО или дифавтоматы на DIN-рейки, чтобы построить схему.
-            </text>
+            isMetering ? (
+              <g>
+                <line x1={centerMainX} y1={mainBusY} x2={centerMainX} y2={mainBusY + 86} stroke="#1e2d3d" strokeWidth="2.8" />
+                <polygon points={`${centerMainX - 6},${mainBusY + 80} ${centerMainX + 6},${mainBusY + 80} ${centerMainX},${mainBusY + 94}`} fill="#1e2d3d" />
+                <text x={centerMainX} y={mainBusY + 118} textAnchor="middle" fontFamily="JetBrains Mono, monospace" fontSize="11.5" fontWeight="800" fill="#0f172a">
+                  Отходящий кабель в дом → ВРУ (ВБШв / СИП)
+                </text>
+                <text x={centerMainX} y={mainBusY + 136} textAnchor="middle" fontFamily="sans-serif" fontSize="9.8" fill="#475569">
+                  {shield.earthing === 'TT' ? '4 жилы + броня (заземлена только у столба, изолирована у дома)' : '4 или 5 жил · после деления PEN на шине PE (ГЗШ)'}
+                </text>
+              </g>
+            ) : (
+              <text x={centerMainX} y={mainBusY + 50} textAnchor="middle" fontFamily="sans-serif" fontSize="13" fill="#64748b">
+                Добавьте автоматы, УЗО или дифавтоматы на DIN-рейки, чтобы построить схему.
+              </text>
+            )
           )}
 
           {/* GOST-style bottom title block (штамп) */}

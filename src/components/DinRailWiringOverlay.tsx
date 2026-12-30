@@ -420,7 +420,7 @@ export function DinRailWiringOverlay({
       const isSelected = w.id === selectedWireId;
       const isHi = highlightWireIds.has(w.id);
       const isErr = wiringAnalysis.errorWireIds.has(w.id);
-      const isFault = Boolean(liveSim?.faultWireIds.has(w.id));
+      const isFault = simActive && Boolean(liveSim?.faultWireIds.has(w.id));
       const isEnergized = simActive && Boolean(liveSim?.energizedWireIds.has(w.id));
       const isNeutralLive = simActive && Boolean(liveSim?.neutralLiveWireIds.has(w.id));
       const color = isErr || isFault ? '#dc2626' : getConductorColor(w.conductor);

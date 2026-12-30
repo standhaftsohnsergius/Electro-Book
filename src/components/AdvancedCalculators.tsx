@@ -421,11 +421,11 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             <div>
               {fhRes.exceedsSingleCircuit ? (
                 <>
-                  <strong>Превышена мощность одной линии (100 А / 25 мм² Cu):</strong> разбейте обогрев на несколько независимых зон с отдельными автоматами и контакторами ({fhRes.recommendedContactorA} А+).{' '}
+                  <strong>Превышена мощность одной линии (&gt; 32 А / 6 мм² Cu):</strong> разбейте обогрев на несколько независимых зон с отдельными автоматами и контакторами ({fhRes.recommendedContactorA} А+).{' '}
                 </>
               ) : fhRes.needsContactor ? (
                 <>
-                  <strong>Ток выше лимита обычного терморегулятора (16 А):</strong> подключайте через модульный контактор на <strong>{fhRes.recommendedContactorA} А</strong> либо делите пол на несколько регуляторов.{' '}
+                  <strong>Ток близок или выше лимита терморегулятора (16 А):</strong> подключайте через модульный контактор на <strong>{fhRes.recommendedContactorA} А</strong> либо делите пол на несколько регуляторов.{' '}
                 </>
               ) : (
                 'Обычный терморегулятор на 16 А справится напрямую. '
@@ -553,12 +553,16 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
           )}
 
-          <div className={`callout ${evRes.headroomOk ? 'ok' : 'warn'}`}>
-            {evRes.headroomOk ? <CheckCircle2 size={18} className="callout-icon" /> : <AlertTriangle size={18} className="callout-icon" />}
+          <div className={`callout ${!evRes.headroomOk ? 'danger' : evRes.dlmRecommended ? 'warn' : 'ok'}`}>
+            {!evRes.headroomOk || evRes.dlmRecommended ? <AlertTriangle size={18} className="callout-icon" /> : <CheckCircle2 size={18} className="callout-icon" />}
             <div style={{ fontSize: '0.85rem' }}>
-              {evRes.dlmRecommended
-                ? 'Запас по вводному автомату минимален — рекомендуется станция с балансировкой мощности (DLM / CT-клещи) или реле приоритета. '
-                : 'Мощности ввода хватает с комфортным запасом. '}
+              {evRes.phaseIncompatible
+                ? 'Выбранная станция требует 3 фазы, а ввод 1-фазный. '
+                : !evRes.headroomOk
+                  ? 'Вводной автомат перегружен — без динамической балансировки DLM вводной АВ отключится! '
+                  : evRes.dlmRecommended
+                    ? 'Запас по вводному автомату минимален (> 85% загрузки) — рекомендуется станция с балансировкой мощности (DLM / CT-клещи) или реле приоритета. '
+                    : 'Мощности ввода хватает с комфортным запасом. '}
               {evRes.rcdRecommendation}
             </div>
           </div>
@@ -578,14 +582,14 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
               <label>Суммарная мощность нагрузки (Вт)</label>
               <input
                 type="number"
-                step="100"
-                min="200"
+                step="50"
+                min="50"
                 max="20000"
                 className="input mono"
                 value={stLoadW}
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  setStLoadW(Number.isFinite(v) && v >= 50 ? v : 50);
+                  setStLoadW(Number.isFinite(v) && v >= 0 ? v : 0);
                 }}
               />
             </div>
@@ -753,9 +757,10 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
 
           <div className="callout info">
             <div style={{ fontSize: '0.82rem' }}>
-              Расчёт ориентирован на методику <strong>ГОСТ Р 50571.16 / МЭК 60909-0</strong> (минимальный ток 1Ф КЗ при{' '}
+              Расчёт ориентирован на методику <strong>ГОСТ Р 50571.16 / МЭК 60909-0</strong> (минимальный ток 1Ф КЗ <strong>L–N</strong> при{' '}
               <code>c_min = 0,95</code> и нагретых жилах); пороги мгновенного расцепления <strong>5 / 10 / 20 × In</strong> — по{' '}
-              <strong>ГОСТ IEC 60898-1-2020</strong> (с запасом ×1,15).
+              <strong>ГОСТ IEC 60898-1-2020</strong> (с запасом ×1,15). В системе <strong>TT</strong> ток замыкания <strong>L–PE</strong>{' '}
+              через контур земли обычно составляет всего <strong>4–15 А</strong>: автомат его не отключит — обязательна <strong>2-ступенчатая защита УЗО</strong> (ПУЭ 1.7.59).
             </div>
           </div>
         </div>
@@ -790,8 +795,8 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
           ))}
         </div>
 
-        <div className={`callout ${!hasAnyCable ? 'info' : conduitRes.hasValidOption ? 'ok' : 'danger'}`} style={{ marginBottom: 10 }}>
-          {!hasAnyCable || conduitRes.hasValidOption ? (
+        <div className={`callout ${!hasAnyCable ? 'info' : conduitRes.hasValidOption && !conduitRes.hasMixedVoltage ? 'ok' : 'danger'}`} style={{ marginBottom: 10 }}>
+          {!hasAnyCable || (conduitRes.hasValidOption && !conduitRes.hasMixedVoltage) ? (
             <CheckCircle2 size={18} className="callout-icon" />
           ) : (
             <AlertTriangle size={18} className="callout-icon" />
@@ -877,7 +882,7 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
               value={ltLm}
               onChange={(e) => {
                 const v = Number(e.target.value);
-                setLtLm(Number.isFinite(v) && v >= 50 ? v : 50);
+                setLtLm(Number.isFinite(v) && v >= 100 ? v : 100);
               }}
             />
           </div>
@@ -912,6 +917,15 @@ export function AdvancedCalculators({ active }: AdvancedCalculatorsProps) {
             </div>
           </div>
         </div>
+
+        {ltLedW > 0 && (
+          <div className="callout warn" style={{ marginTop: 12 }}>
+            <AlertTriangle size={18} className="callout-icon" />
+            <div style={{ fontSize: '0.82rem' }}>
+              <strong>Падение напряжения на DC-линии:</strong> ленту подключайте <strong>параллельно отрезками по ≤ 5 м</strong> (или двусторонней подпиткой на 24 В). При токе 12 В &gt; 5 А используйте кабель <strong>1,5–2,5 мм²</strong> (до 5 м) и защищайте каждую ветку своим предохранителем / DC-автоматом; 24 В даёт вдвое меньший ток и в 4 раза меньшие потери.
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
