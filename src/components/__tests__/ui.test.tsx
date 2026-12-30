@@ -193,6 +193,29 @@ describe('UI component & accessibility checks', () => {
       expect(el.querySelector('svg[role="img"]')).not.toBeNull();
     }
 
+    // Visual Earthing Atlas: verify all 5 tabs, SVGs, and key GOST/PUE markers
+    const atlasTabs: [string, string][] = [
+      ['1. Деление PEN (TN-C-S)', 'РБП-95'],
+      ['2. Подключение TT', 'Rа × IΔn ≤ 50 В'],
+      ['3. Контур в грунте', '0,7–0,8 м'],
+      ['4. СУП дома и ДСУП ванной', 'КУП'],
+      ['5. Проверка и настройка Rз', 'ИС-10'],
+    ];
+    for (const [tabLabel, expectedMarker] of atlasTabs) {
+      const tabBtn = Array.from(el.querySelectorAll('button[role="tab"]')).find((b) =>
+        b.textContent?.includes(tabLabel),
+      ) as HTMLButtonElement | undefined;
+      expect(tabBtn, `Missing atlas tab ${tabLabel}`).toBeDefined();
+      act(() => {
+        tabBtn!.click();
+      });
+      expect(tabBtn!.getAttribute('aria-selected')).toBe('true');
+      expect(el.textContent).toContain(expectedMarker);
+      expect(el.querySelectorAll('svg[role="img"]').length).toBeGreaterThanOrEqual(2);
+    }
+    expect(el.querySelectorAll('.earthing-target-card').length).toBe(5);
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
     act(() => {
       root.unmount();
     });

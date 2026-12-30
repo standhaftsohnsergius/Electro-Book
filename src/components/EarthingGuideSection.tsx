@@ -16,6 +16,7 @@ import {
   EARTHING_SYSTEMS_TABLE,
   type EarthingScenarioId,
 } from '../data/earthingGuide';
+import { EarthingVisualAtlas } from './diagrams/EarthingVisualDiagrams';
 
 function ScenarioSvg({ scenarioId }: { scenarioId: EarthingScenarioId }) {
   if (scenarioId === 'apt-old-no-pe') {
@@ -308,7 +309,10 @@ export function EarthingGuideSection() {
         </div>
       </div>
 
-      {/* 2. All 5 Earthing Systems + Letter Decoder */}
+      {/* 2. Interactive Visual Atlas: Connection, Contour, SUP/DSUP & Testing */}
+      <EarthingVisualAtlas />
+
+      {/* 3. All 5 Earthing Systems + Letter Decoder */}
       <div className="card">
         <h2 className="section-heading">
           <ShieldCheck size={20} color="var(--copper)" />
