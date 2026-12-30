@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { SHIELD_PRESETS } from '../../data/shieldPresets';
 import { isChallengeSolved, WIRING_CHALLENGES } from '../../data/wiringChallenges';
+import { analyzeShield, getNeutralCrossSlots } from '../shieldEngine';
 import { decodeShieldFromShareParam, encodeShieldToShareParam, validateAndNormalizeShield } from '../shieldStorage';
 import {
   generateAutoWiring,
+  getSystemBuses,
   rcdNBusId,
   simulateLiveWiring,
   SYS_INCOMER,
@@ -230,6 +232,88 @@ describe('Stage 2 WIRING_CHALLENGES trainer', () => {
         `Challenge ${ch.id} failed to solve on auto-wire: err=${fixedVal.errorCount}, warn=${fixedVal.warningCount}, trip=${fixedSim.trippedCount} (${fixedVal.findings.map((f) => f.id).join(', ')})`,
       ).toBe(true);
     }
+  });
+});
+
+describe('4xN neutral cross-module', () => {
+  it('maps 4 group RCDs to N1..N4, hides top sys:n-rcd buses, auto-wires cleanly, detects N1-N2 mix, and audits hole capacity', () => {
+    const home = SHIELD_PRESETS.find((p) => p.id === 'preset-home-3f-15kw')!;
+    const crossN = {
+      id: 'test-cm-n',
+      kind: 'cross_module' as const,
+      railIndex: 2,
+      label: 'Кросс нулей 4×7',
+      phase: 'N' as const,
+      poles: 4 as const,
+      modules: 4,
+      ratedCurrent: 100,
+      crossMode: 'neutrals' as const,
+      crossHoles: 7 as const,
+      enabled: true,
+    };
+    const withCross: ShieldConfig = { ...home, modules: [...home.modules, crossN] };
+
+    // Slot mapping & hiding top enclosure RCD N-buses
+    const slots = getNeutralCrossSlots(withCross);
+    expect(slots.size).toBe(4);
+    const buses = getSystemBuses(withCross);
+    expect(buses.filter((b) => b.kind === 'n_rcd').length).toBe(0);
+    expect(buses.some((b) => b.kind === 'n_main')).toBe(true);
+
+    // Auto-wire cleanly with 0 errors and 0 warnings
+    const wired = withWires(withCross, generateAutoWiring(withCross));
+    const val = validateWiring(wired);
+    expect(val.errorCount).toBe(0);
+    expect(val.warningCount).toBe(0);
+
+    // Live simulation powers 4xN cross-module & all devices
+    const sim = simulateLiveWiring(wired);
+    expect(sim.moduleStates.get('test-cm-n')?.status).toBe('powered');
+    expect(sim.moduleStates.get('test-cm-n')?.voltageDisplay).toBe('4×N');
+    expect(sim.trippedCount).toBe(0);
+
+    // Manual short between N1_out and N2_out triggers RCD neutral mixing error & trips RCDs
+    const shorted = withWires(wired, [
+      ...(wired.wires ?? []),
+      {
+        id: 'bad-mix',
+        from: { nodeId: 'test-cm-n', terminalId: 'N1_out' },
+        to: { nodeId: 'test-cm-n', terminalId: 'N2_out' },
+        conductor: 'N',
+        sectionMm2: 6,
+      },
+    ]);
+    const shortVal = validateWiring(shorted);
+    expect(shortVal.errorCount).toBeGreaterThan(0);
+    expect(shortVal.findings.some((f) => f.id.includes('mix'))).toBe(true);
+    const shortSim = simulateLiveWiring(shorted);
+    expect(shortSim.trippedCount).toBeGreaterThan(0);
+
+    // Hole capacity audit: add 7 MCBs under h-rcd-l1 → 4×7 warns (8 > 7), 4×11 clears warning
+    const extraMcbs = Array.from({ length: 5 }, (_, i) => ({
+      id: `extra-l1-${i}`,
+      kind: 'mcb' as const,
+      railIndex: 1,
+      label: `Доп. линия ${i + 1}`,
+      phase: 'L1' as const,
+      poles: 1 as const,
+      modules: 1,
+      ratedCurrent: 16,
+      curve: 'B' as const,
+      cableSection: 2.5,
+      parentRcdId: 'h-rcd-l1',
+      enabled: true,
+    }));
+    const overloaded7: ShieldConfig = { ...withCross, modules: [...withCross.modules, ...extraMcbs] };
+    const audit7 = analyzeShield(overloaded7);
+    expect(audit7.findings.some((f) => f.id.startsWith('cross-n-holes-test-cm-n-h-rcd-l1'))).toBe(true);
+
+    const upgraded11: ShieldConfig = {
+      ...overloaded7,
+      modules: overloaded7.modules.map((m) => (m.id === 'test-cm-n' ? { ...m, crossHoles: 11 as const } : m)),
+    };
+    const audit11 = analyzeShield(upgraded11);
+    expect(audit11.findings.some((f) => f.id.startsWith('cross-n-holes-test-cm-n-h-rcd-l1'))).toBe(false);
   });
 });
 

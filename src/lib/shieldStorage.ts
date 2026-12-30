@@ -214,6 +214,12 @@ export function validateAndNormalizeShield(
     if (isFiniteNum(m.dcOutputWatts) && m.dcOutputWatts >= 5 && m.dcOutputWatts <= 2000) {
       normalized.dcOutputWatts = Math.round(m.dcOutputWatts);
     }
+    if (m.crossMode === 'phases' || m.crossMode === 'neutrals') {
+      normalized.crossMode = m.crossMode;
+    }
+    if (m.crossHoles === 7 || m.crossHoles === 11 || m.crossHoles === 15) {
+      normalized.crossHoles = m.crossHoles;
+    }
     if (typeof m.room === 'string' && m.room.trim()) {
       normalized.room = m.room.trim().slice(0, 48);
     }
@@ -494,6 +500,8 @@ export function encodeShieldToShareParam(shield: ShieldConfig, compactForQr = fa
       if (mod.supplyVoltage && mod.supplyVoltage !== 230) compact.sv = mod.supplyVoltage;
       if (mod.dcOutputVolts) compact.dv = mod.dcOutputVolts;
       if (mod.dcOutputWatts) compact.dw = mod.dcOutputWatts;
+      if (mod.crossMode === 'neutrals') compact.cm = 'n';
+      if (mod.crossHoles && mod.crossHoles !== 7) compact.ch = mod.crossHoles;
       if (mod.room) compact.ro = mod.room;
       if (mod.enabled === false) compact.en = 0;
       if (!compactForQr && mod.note) compact.nt = mod.note;
@@ -589,6 +597,8 @@ export function decodeShieldFromShareParam(
         if (typeof item.sv === 'number') mod.supplyVoltage = item.sv;
         if (typeof item.dv === 'number') mod.dcOutputVolts = item.dv;
         if (typeof item.dw === 'number') mod.dcOutputWatts = item.dw;
+        if (item.cm === 'n') mod.crossMode = 'neutrals';
+        if (item.ch === 7 || item.ch === 11 || item.ch === 15) mod.crossHoles = item.ch;
         if (typeof item.ro === 'string') mod.room = item.ro;
         if (typeof item.nt === 'string') mod.note = item.nt;
         return mod;

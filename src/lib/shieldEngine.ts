@@ -67,8 +67,10 @@ export function formatModuleCode(mod: DinModule): string {
       return `КМ ${mod.ratedCurrent}А ${mod.poles}P`;
     case 'smart_relay':
       return `SMART ${mod.ratedCurrent}А`;
-    case 'cross_module':
-      return `КРОСС ${mod.poles}×7`;
+    case 'cross_module': {
+      const holes = mod.crossHoles ?? 7;
+      return mod.crossMode === 'neutrals' ? `КРОСС 4×${holes} (4×N)` : `КРОСС ${mod.poles}×${holes}`;
+    }
     case 'terminals':
       return `КЛЕММЫ ${mod.modules}M`;
     case 'priority_relay':
@@ -78,6 +80,41 @@ export function formatModuleCode(mod: DinModule): string {
     case 'ats':
       return `АВР/I-0-II ${mod.poles}P ${mod.ratedCurrent}А`;
   }
+}
+
+export interface NeutralCrossSlot {
+  crossModId: string;
+  slotIndex: 1 | 2 | 3 | 4;
+  inTermId: 'N1_in' | 'N2_in' | 'N3_in' | 'N4_in';
+  outTermId: 'N1_out' | 'N2_out' | 'N3_out' | 'N4_out';
+  rcdId: string;
+}
+
+export function getNeutralCrossSlots(shield: ShieldConfig): Map<string, NeutralCrossSlot> {
+  const result = new Map<string, NeutralCrossSlot>();
+  const neutralCrosses = shield.modules.filter(
+    (m) => m.kind === 'cross_module' && m.crossMode === 'neutrals',
+  );
+  if (neutralCrosses.length === 0) return result;
+  const groupRcds = shield.modules.filter(
+    (m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100,
+  );
+  let rcdCursor = 0;
+  for (const cross of neutralCrosses) {
+    for (const slotIndex of [1, 2, 3, 4] as const) {
+      const rcd = groupRcds[rcdCursor];
+      if (!rcd) break;
+      result.set(rcd.id, {
+        crossModId: cross.id,
+        slotIndex,
+        inTermId: `N${slotIndex}_in`,
+        outTermId: `N${slotIndex}_out`,
+        rcdId: rcd.id,
+      });
+      rcdCursor++;
+    }
+  }
+  return result;
 }
 
 export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
@@ -620,6 +657,46 @@ export function analyzeShield(shield: ShieldConfig): ShieldAnalysis {
     }
   }
 
+  // 7e. Neutral cross-module (4×N) hole capacity & RCD slot audit
+  const neutralCrosses = shield.modules.filter(
+    (m) => m.kind === 'cross_module' && m.crossMode === 'neutrals',
+  );
+  if (neutralCrosses.length > 0) {
+    const groupRcds = rcds.filter((r) => (r.rcdLeakageMa ?? 30) < 100);
+    const neutralSlots = getNeutralCrossSlots(shield);
+    for (const rcd of groupRcds) {
+      const slot = neutralSlots.get(rcd.id);
+      if (!slot) continue;
+      const crossMod = neutralCrosses.find((c) => c.id === slot.crossModId);
+      if (!crossMod) continue;
+      const holes = crossMod.crossHoles ?? 7;
+      const childCount = shield.modules.filter(
+        (m) => m.kind === 'mcb' && m.parentRcdId === rcd.id,
+      ).length;
+      const neededHoles = 1 + childCount;
+      if (neededHoles > holes) {
+        findings.push({
+          id: `cross-n-holes-${crossMod.id}-${rcd.id}`,
+          severity: 'warning',
+          title: `Не хватит отверстий в кроссе 4×${holes} для УЗО «${rcd.label}» (нужно ${neededHoles})`,
+          detail: `На шине N${slot.slotIndex} кросс-модуля 4×${holes} всего ${holes} отверстий: 1 займёт ввод N от УЗО и останется ${holes - 1} под отходящие линии, а под этим УЗО ${childCount} автоматов. Выберите типоразмер 4×11 или 4×15 (ГОСТ IEC 60947-7-1 — по 1 жиле под винт).`,
+          moduleId: crossMod.id,
+          ruleRef: 'ГОСТ IEC 60947-7-1',
+        });
+      }
+    }
+    if (groupRcds.length > neutralCrosses.length * 4) {
+      findings.push({
+        id: 'cross-n-overflow',
+        severity: 'warning',
+        title: `В кроссе 4×N не хватает шин для всех УЗО (${groupRcds.length} УЗО на ${neutralCrosses.length * 4} шин)`,
+        detail: 'Оставшиеся групповые УЗО автоматически вынесены на отдельные изолированные шины N в верхней части корпуса (либо добавьте второй кросс-модуль 4×N).',
+        moduleId: neutralCrosses[0].id,
+        ruleRef: 'Компоновка нулей',
+      });
+    }
+  }
+
   // 8. SPD safety note
   const spds = shield.modules.filter((m) => m.kind === 'spd');
   if (spds.length > 0) {
@@ -825,7 +902,9 @@ export function generateBom(shield: ShieldConfig, analysis: ShieldAnalysis): Bom
   const wireMm2 = analysis.recommendedInternalWireMm2;
   const approxWireMeters = Math.max(4, Math.ceil(analysis.usedModules * 0.35));
   const approxNshvi = Math.max(20, shield.modules.length * 4);
-  const rcdCount = shield.modules.filter((m) => m.kind === 'rcd').length;
+  const groupRcdCount = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100).length;
+  const neutralSlots = getNeutralCrossSlots(shield);
+  const enclosureRcdNCount = Math.max(0, groupRcdCount - neutralSlots.size);
 
   items.push(
     {
@@ -855,10 +934,16 @@ export function generateBom(shield: ShieldConfig, analysis: ShieldAnalysis): Bom
     {
       key: 'bom-comb',
       category: 'Соединительные шины',
-      spec: `Гребёнка PIN/FORK 1P (63 А) + изолированные нулевые шины N (минимум ${Math.max(1, rcdCount + 1)} шт.) и шина PE`,
+      spec:
+        neutralSlots.size > 0
+          ? `Гребёнка PIN/FORK 1P (63 А) + шина N0 + ${enclosureRcdNCount > 0 ? `${enclosureRcdNCount} изолир. шин УЗО (остальные в кросс-модуле 4×N)` : 'нули УЗО в кросс-модуле 4×N'} + шина PE`
+          : `Гребёнка PIN/FORK 1P (63 А) + изолированные нулевые шины N (минимум ${Math.max(1, groupRcdCount + 1)} шт.) и шина PE`,
       qty: 1,
       modulesEach: 0,
-      note: 'По 1 изолированной шине N на каждое УЗО!',
+      note:
+        neutralSlots.size > 0
+          ? 'Шина PE всегда держится отдельно от нулей!'
+          : 'По 1 изолированной шине N на каждое УЗО (или кросс-модуль 4×N)!',
     },
   );
 

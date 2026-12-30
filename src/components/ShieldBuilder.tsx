@@ -56,6 +56,7 @@ import {
   bomToMarkdown,
   formatModuleCode,
   generateBom,
+  getNeutralCrossSlots,
   MODULE_KIND_LABELS,
 } from '../lib/shieldEngine';
 import {
@@ -84,6 +85,8 @@ import {
   type WiringFinding,
 } from '../lib/wiringEngine';
 import type {
+  CrossModuleHoles,
+  CrossModuleMode,
   DinModule,
   EarthingSystem,
   LoadPriority,
@@ -431,6 +434,103 @@ export function ShieldBuilder() {
     () => shield.modules.filter((m) => m.kind === 'rcd'),
     [shield.modules],
   );
+
+  const groupRcds = useMemo(
+    () => rcdList.filter((m) => (m.rcdLeakageMa ?? 30) < 100),
+    [rcdList],
+  );
+
+  const neutralCrossSlots = useMemo(
+    () => getNeutralCrossSlots(shield),
+    [shield],
+  );
+
+  const neutralCrossModules = useMemo(
+    () => shield.modules.filter((m) => m.kind === 'cross_module' && m.crossMode === 'neutrals'),
+    [shield.modules],
+  );
+
+  const getCrossTermRcdLabel = (modId: string, termId: string): string | undefined => {
+    const match = termId.match(/^N([1-4])_(in|out)$/);
+    if (!match) return undefined;
+    const slotNum = Number(match[1]);
+    for (const [rcdId, slot] of neutralCrossSlots.entries()) {
+      if (slot.crossModId === modId && slot.slotIndex === slotNum) {
+        return rcdList.find((r) => r.id === rcdId)?.label;
+      }
+    }
+    return undefined;
+  };
+
+  const handleMoveNeutralsToCross = () => {
+    const maxChildren = groupRcds.reduce(
+      (max, rcd) =>
+        Math.max(
+          max,
+          shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id).length,
+        ),
+      0,
+    );
+    const needed = 1 + maxChildren;
+    const holes: CrossModuleHoles = needed > 11 ? 15 : needed > 7 ? 11 : 7;
+    const widthM = holes === 15 ? 7 : holes === 11 ? 6 : 4;
+
+    let bestRail = shield.railCount - 1;
+    let bestFree = -Infinity;
+    for (let r = 0; r < shield.railCount; r++) {
+      const used = analysis.railUsage[r] ?? 0;
+      const free = shield.modulesPerRail - used;
+      if (free >= bestFree) {
+        bestFree = free;
+        bestRail = r;
+      }
+    }
+
+    const newId = `cm-n-${Date.now().toString(36)}`;
+    const newMod: DinModule = {
+      id: newId,
+      kind: 'cross_module',
+      railIndex: bestRail,
+      label: `Кросс нулей 4×${holes}`,
+      phase: 'N',
+      poles: 4,
+      modules: widthM,
+      ratedCurrent: 100,
+      crossMode: 'neutrals',
+      crossHoles: holes,
+      enabled: true,
+    };
+
+    commitShield((prev) => {
+      const next: ShieldConfig = { ...prev, modules: [...prev.modules, newMod] };
+      if (prev.wires && prev.wires.length > 0) {
+        next.wires = generateAutoWiring(next);
+      }
+      return next;
+    });
+    setSelectedId(newId);
+    setTargetRail(bestRail);
+    setInspectorTab('module');
+    showToast(`Добавлен ${newMod.label} на рейку #${bestRail + 1} — нули УЗО перенесены!`);
+  };
+
+  const handleRestoreEnclosureNeutralBuses = () => {
+    commitShield((prev) => {
+      const next: ShieldConfig = {
+        ...prev,
+        modules: prev.modules.filter(
+          (m) => !(m.kind === 'cross_module' && m.crossMode === 'neutrals'),
+        ),
+      };
+      if (prev.wires && prev.wires.length > 0) {
+        next.wires = generateAutoWiring(next);
+      }
+      return next;
+    });
+    setSelectedId(SYS_N_MAIN);
+    setInspectorTab('module');
+    showToast('Нули УЗО возвращены на отдельные изолированные шины корпуса (N1–N4)');
+  };
 
   const selectedRec = useMemo(
     () => (selectedModule ? getRecForModuleKind(selectedModule.kind) : undefined),
@@ -1768,6 +1868,10 @@ export function ShieldBuilder() {
                                           railPendingFrom?.nodeId === mod.id && railPendingFrom.terminalId === t.id;
                                         const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
                                         const isLive = simActive && liveSim.energizedTerminals.has(tKey);
+                                        const rcdHint =
+                                          mod.kind === 'cross_module' && mod.crossMode === 'neutrals'
+                                            ? getCrossTermRcdLabel(mod.id, t.id)
+                                            : undefined;
                                         return (
                                           <button
                                             key={t.id}
@@ -1776,8 +1880,8 @@ export function ShieldBuilder() {
                                             data-term-key={tKey}
                                             data-term-side="top"
                                             data-rail-idx={railIdx}
-                                            aria-label={`Клемма ${t.label} (верх) на ${mod.label}`}
-                                            title={`${mod.label} · ${t.label} (верх)`}
+                                            aria-label={`Клемма ${t.label} (верх) на ${mod.label}${rcdHint ? ` (${rcdHint})` : ''}`}
+                                            title={`${mod.label} · ${t.label}${rcdHint ? ` (${rcdHint})` : ''} (верх)`}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               handleRailTerminalTap(mod.id, t.id);
@@ -1823,7 +1927,8 @@ export function ShieldBuilder() {
                                       {mod.kind === 'spd' && `УЗИП ${mod.poles}P`}
                                       {mod.kind === 'contactor' && `КМ ${mod.ratedCurrent}А`}
                                       {mod.kind === 'smart_relay' && 'SMART'}
-                                      {mod.kind === 'cross_module' && 'КРОСС'}
+                                      {mod.kind === 'cross_module' &&
+                                        (mod.crossMode === 'neutrals' ? `КРОСС 4×${mod.crossHoles ?? 7}` : 'КРОСС')}
                                       {mod.kind === 'terminals' && 'КЛЕММЫ'}
                                       {mod.kind === 'priority_relay' && `ОМ ${mod.ratedCurrent}А`}
                                       {mod.kind === 'dc_psu' && `${mod.dcOutputVolts ?? 24}V DC`}
@@ -1865,7 +1970,9 @@ export function ShieldBuilder() {
                                       </div>
                                     )}
                                     {mod.kind === 'cross_module' && (
-                                      <div className="din-subtag">L1·L2·L3·N</div>
+                                      <div className="din-subtag">
+                                        {mod.crossMode === 'neutrals' ? 'N1·N2·N3·N4' : 'L1·L2·L3·N'}
+                                      </div>
                                     )}
                                     {mod.kind === 'terminals' && (
                                       <div className="din-subtag">L / N / PE</div>
@@ -1929,6 +2036,9 @@ export function ShieldBuilder() {
                                     ) : (
                                       <span className="din-micro-tag">{mod.modules}M</span>
                                     )}
+                                    {mod.kind === 'cross_module' && mod.crossMode === 'neutrals' && (
+                                      <span className="din-micro-tag">4×N</span>
+                                    )}
                                     {parentRcd && <span className="din-micro-tag">УЗО</span>}
                                     {mod.isNonDisconnectable && <span className="din-micro-tag">24/7</span>}
                                     {mod.loadPriority === 'non_priority' && <span className="din-micro-tag">ОМ</span>}
@@ -1947,6 +2057,10 @@ export function ShieldBuilder() {
                                           railPendingFrom?.nodeId === mod.id && railPendingFrom.terminalId === t.id;
                                         const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
                                         const isLive = simActive && liveSim.energizedTerminals.has(tKey);
+                                        const rcdHint =
+                                          mod.kind === 'cross_module' && mod.crossMode === 'neutrals'
+                                            ? getCrossTermRcdLabel(mod.id, t.id)
+                                            : undefined;
                                         return (
                                           <button
                                             key={t.id}
@@ -1955,8 +2069,8 @@ export function ShieldBuilder() {
                                             data-term-key={tKey}
                                             data-term-side="bottom"
                                             data-rail-idx={railIdx}
-                                            aria-label={`Клемма ${t.label} (низ) на ${mod.label}`}
-                                            title={`${mod.label} · ${t.label} (низ)`}
+                                            aria-label={`Клемма ${t.label} (низ) на ${mod.label}${rcdHint ? ` (${rcdHint})` : ''}`}
+                                            title={`${mod.label} · ${t.label}${rcdHint ? ` (${rcdHint})` : ''} (низ)`}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               handleRailTerminalTap(mod.id, t.id);
@@ -2288,14 +2402,78 @@ export function ShieldBuilder() {
                       </span>
                     </div>
                   )}
-                  {selectedModule.kind === 'cross_module' && (
+                  {selectedModule.kind === 'cross_module' && selectedModule.crossMode === 'neutrals' ? (() => {
+                    const holes = selectedModule.crossHoles ?? 7;
+                    const slotEntries = ([1, 2, 3, 4] as const).map((slotNum) => {
+                      let rcd: DinModule | undefined;
+                      for (const [rcdId, slot] of neutralCrossSlots.entries()) {
+                        if (slot.crossModId === selectedModule.id && slot.slotIndex === slotNum) {
+                          rcd = rcdList.find((r) => r.id === rcdId);
+                          break;
+                        }
+                      }
+                      const kids = rcd
+                        ? shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id).length
+                        : 0;
+                      const usedHoles = rcd ? 1 + kids : 0;
+                      return { slotNum, rcd, kids, usedHoles };
+                    });
+                    return (
+                      <div className="inspector-live-strip" style={{ gap: 5 }}>
+                        <span className="mono" style={{ fontSize: '0.73rem' }}>
+                          Типоразмер: <strong>4×{holes}</strong> (1 ввод от УЗО + до <strong>{holes - 1}</strong> линий на шину)
+                        </span>
+                        <div className="bus-map-list">
+                          {slotEntries.map(({ slotNum, rcd, kids, usedHoles }) => {
+                            const over = usedHoles > holes;
+                            return rcd ? (
+                              <button
+                                key={slotNum}
+                                type="button"
+                                className="bus-map-btn"
+                                style={over ? { borderColor: 'var(--danger)' } : undefined}
+                                onClick={() => setSelectedId(rcd.id)}
+                              >
+                                <span>
+                                  <strong className="mono">N{slotNum}</strong> · {rcd.label}
+                                </span>
+                                <span
+                                  className="mono"
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    color: over ? 'var(--danger)' : 'var(--ink-muted)',
+                                    fontWeight: over ? 800 : 600,
+                                  }}
+                                >
+                                  {usedHoles}/{holes} отв. ({kids} авт.)
+                                </span>
+                              </button>
+                            ) : (
+                              <div
+                                key={slotNum}
+                                className="bus-map-btn"
+                                style={{ opacity: 0.65, cursor: 'default' }}
+                              >
+                                <span>
+                                  <strong className="mono">N{slotNum}</strong> · свободно
+                                </span>
+                                <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+                                  0/{holes} отв.
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })() : selectedModule.kind === 'cross_module' ? (
                     <div className="inspector-live-strip mono">
                       <span>
                         Линий: {analysis.phaseStats.map((ps) => `${ps.phase}=${ps.lineCount}`).join(' · ')}
                       </span>
                       <span>Текущий перекос фаз: <strong>{analysis.maxPhaseImbalancePct}%</strong></span>
                     </div>
-                  )}
+                  ) : null}
                   {selectedModule.kind === 'voltage_relay' && (
                     <div className="inspector-live-strip mono">
                       <span>Рекомендация ГОСТ 230 В: <strong>190–255 В</strong></span>
@@ -2313,6 +2491,75 @@ export function ShieldBuilder() {
                       onChange={(e) => updateModule(selectedModule.id, { label: e.target.value })}
                     />
                   </div>
+
+                  {selectedModule.kind === 'cross_module' && (
+                    <>
+                      <div className="field full">
+                        <label htmlFor="cross-mode">Назначение кросс-модуля</label>
+                        <select
+                          id="cross-mode"
+                          className="select"
+                          value={selectedModule.crossMode ?? 'phases'}
+                          onChange={(e) => {
+                            const mode = e.target.value as CrossModuleMode;
+                            const holes = selectedModule.crossHoles ?? 7;
+                            const isDefaultLabel = /^Кросс-(модуль|нулей)|^Кросс нулей/.test(selectedModule.label);
+                            commitShield((prev) => {
+                              const nextModules = prev.modules.map((m) =>
+                                m.id === selectedModule.id
+                                  ? {
+                                      ...m,
+                                      crossMode: mode,
+                                      phase: (mode === 'neutrals' ? 'N' : '3P') as PhaseKind,
+                                      label: isDefaultLabel
+                                        ? mode === 'neutrals'
+                                          ? `Кросс нулей 4×${holes}`
+                                          : `Кросс-модуль 4×${holes}`
+                                        : m.label,
+                                    }
+                                  : m,
+                              );
+                              const next: ShieldConfig = { ...prev, modules: nextModules };
+                              if (prev.wires && prev.wires.length > 0) {
+                                next.wires = generateAutoWiring(next);
+                              }
+                              return next;
+                            });
+                          }}
+                        >
+                          <option value="phases">Фазный (L1 · L2 · L3 · N0)</option>
+                          <option value="neutrals">Нули УЗО (4×N: N1–N4)</option>
+                        </select>
+                      </div>
+                      <div className="field full">
+                        <label htmlFor="cross-holes">Типоразмер (отверстий на шину)</label>
+                        <select
+                          id="cross-holes"
+                          className="select mono"
+                          value={selectedModule.crossHoles ?? 7}
+                          onChange={(e) => {
+                            const holes = Number(e.target.value) as CrossModuleHoles;
+                            const widthM = holes === 15 ? 7 : holes === 11 ? 6 : 4;
+                            const mode = selectedModule.crossMode ?? 'phases';
+                            const isDefaultLabel = /^Кросс-(модуль|нулей)|^Кросс нулей/.test(selectedModule.label);
+                            updateModule(selectedModule.id, {
+                              crossHoles: holes,
+                              modules: widthM,
+                              label: isDefaultLabel
+                                ? mode === 'neutrals'
+                                  ? `Кросс нулей 4×${holes}`
+                                  : `Кросс-модуль 4×${holes}`
+                                : selectedModule.label,
+                            });
+                          }}
+                        >
+                          <option value={7}>4×7 (до 6 линий/УЗО · 4M)</option>
+                          <option value={11}>4×11 (до 10 линий/УЗО · 6M)</option>
+                          <option value={15}>4×15 (до 14 линий/УЗО · 7M)</option>
+                        </select>
+                      </div>
+                    </>
+                  )}
 
                   <div className="field full">
                     <label>Помещение / зона (для таблички на дверцу)</label>
@@ -2352,6 +2599,7 @@ export function ShieldBuilder() {
                           <option value="3P">3P · L1+L2+L3</option>
                         </>
                       )}
+                      {selectedModule.kind === 'cross_module' && <option value="N">N · синий (4×N)</option>}
                     </select>
                   </div>
 
@@ -2404,7 +2652,7 @@ export function ShieldBuilder() {
                           updateModule(selectedModule.id, { modules, poles });
                         }}
                       >
-                        {[1, 2, 3, 4, 5, 6].map((m) => (
+                        {(selectedModule.kind === 'cross_module' ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6]).map((m) => (
                           <option key={m} value={m}>
                             {m} M ({m * 18} мм)
                           </option>
@@ -2911,6 +3159,49 @@ export function ShieldBuilder() {
                     </div>
                   )}
 
+                  {isNeutral && (
+                    <div className="callout info" style={{ marginBottom: 12, padding: '9px 11px', fontSize: '0.78rem', lineHeight: 1.45 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <div>
+                          <strong>Альтернатива: кросс-модуль 4×N на DIN-рейке.</strong> Все 4 латунные шинки в
+                          кросс-модуле (4×7 / 4×11 / 4×15) электрически независимы — его можно законно
+                          использовать под изолированные нули УЗО (<span className="mono">N1–N4</span>).
+                          Главное: проверить запас отверстий (1 ввод от УЗО + по 1 на линию, <strong>ГОСТ IEC 60947-7-1</strong>),
+                          подписать крышку (<strong>ГОСТ 33542</strong>) и держать <strong>PE отдельно</strong>.
+                        </div>
+                        {neutralCrossModules.length === 0 && groupRcds.length > 0 ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ width: '100%', justifyContent: 'center' }}
+                            onClick={handleMoveNeutralsToCross}
+                          >
+                            Перенести нули УЗО в кросс-модуль 4×N
+                          </button>
+                        ) : neutralCrossModules.length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ width: '100%', justifyContent: 'center' }}
+                              onClick={() => setSelectedId(neutralCrossModules[0].id)}
+                            >
+                              Открыть «{neutralCrossModules[0].label}» на рейке
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ width: '100%', justifyContent: 'center' }}
+                              onClick={handleRestoreEnclosureNeutralBuses}
+                            >
+                              Вернуть нули на шины корпуса
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+
                   {selectedBus.kind === 'n_rcd' && parentRcd && (
                     <div style={{ marginBottom: 12 }}>
                       <button
@@ -2948,7 +3239,7 @@ export function ShieldBuilder() {
                   {isNeutral && (
                     <div style={{ marginBottom: 12 }}>
                       <div style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 5 }}>
-                        Все изолированные шины нуля ({neutralBuses.length})
+                        Все изолированные шины нуля ({neutralBuses.length + neutralCrossSlots.size})
                       </div>
                       <div className="bus-map-list">
                         {neutralBuses.map((bus, idx) => {
@@ -2971,6 +3262,25 @@ export function ShieldBuilder() {
                               </span>
                               <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
                                 {bus.kind === 'n_main' ? 'ввод' : `${shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === bus.rcdId).length} авт.`}
+                              </span>
+                            </button>
+                          );
+                        })}
+                        {Array.from(neutralCrossSlots.values()).map((slot) => {
+                          const rcd = rcdList.find((r) => r.id === slot.rcdId);
+                          const crossMod = shield.modules.find((m) => m.id === slot.crossModId);
+                          return (
+                            <button
+                              key={`cross-${slot.rcdId}`}
+                              type="button"
+                              className="bus-map-btn"
+                              onClick={() => setSelectedId(slot.crossModId)}
+                            >
+                              <span>
+                                <strong className="mono">N{slot.slotIndex}</strong> · {rcd?.label ?? 'УЗО'}
+                              </span>
+                              <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--info)' }}>
+                                в 4×{crossMod?.crossHoles ?? 7}
                               </span>
                             </button>
                           );

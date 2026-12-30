@@ -8,6 +8,9 @@ export type ShieldPurpose = 'distribution' | 'metering';
 
 export type LoadPriority = 'critical' | 'normal' | 'non_priority';
 
+export type CrossModuleMode = 'phases' | 'neutrals';
+export type CrossModuleHoles = 7 | 11 | 15;
+
 export type ModuleKind =
   | 'load_switch'      // Вводной рубильник (ВН)
   | 'mcb'              // Автоматический выключатель (АВ)
@@ -53,6 +56,8 @@ export interface DinModule {
   supplyVoltage?: 230 | 400 | 24 | 12;
   dcOutputVolts?: 12 | 24;
   dcOutputWatts?: number;
+  crossMode?: CrossModuleMode; // 'phases' (L1·L2·L3·N0, default) | 'neutrals' (4×N для нулей УЗО)
+  crossHoles?: CrossModuleHoles; // 7 (4×7), 11 (4×11), 15 (4×15)
   room?: string; // Помещение / зона (для таблички на дверцу)
   enabled?: boolean; // Visual toggle simulation ON/OFF
   note?: string;

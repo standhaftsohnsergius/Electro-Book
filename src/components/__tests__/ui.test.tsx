@@ -527,4 +527,52 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('transfers RCD neutrals into a 4xN cross-module from N0 inspector, hides N1..N4 top bars, updates slot map & size, and keeps zero nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // Open N0 busbar inspector
+    const n0Btn = el.querySelector('.busbar-n-cell.is-main .busbar-select-btn') as HTMLButtonElement;
+    expect(n0Btn).not.toBeNull();
+    act(() => {
+      n0Btn.click();
+    });
+    expect(el.querySelector('.bus-inspector-card')?.textContent).toContain('кросс-модуль 4×N');
+
+    const moveBtn = Array.from(el.querySelectorAll('.bus-inspector-card button')).find((b) =>
+      b.textContent?.includes('Перенести нули УЗО в кросс-модуль 4×N'),
+    ) as HTMLButtonElement;
+    expect(moveBtn).toBeDefined();
+    act(() => {
+      moveBtn.click();
+    });
+
+    // Top N-busbar tray should now show ONLY N0 (all 4 group RCDs moved to 4xN cross-module)
+    expect(el.querySelectorAll('.busbar-n-cell').length).toBe(1);
+    expect(el.querySelector('.busbar-n-cell .busbar-n-code')?.textContent).toBe('N0');
+
+    // Inspector should now show the new 4xN neutral cross-module with N1..N4 slot map and selectors
+    const inspectorText = el.querySelector('.inspector-panel')?.textContent ?? '';
+    expect(inspectorText).toContain('Кросс нулей 4×7');
+    expect(inspectorText).toContain('N1');
+    expect(inspectorText).toContain('N4');
+    const holesSelect = el.querySelector('#cross-holes') as HTMLSelectElement;
+    expect(holesSelect).not.toBeNull();
+    expect(holesSelect.value).toBe('7');
+
+    // Upgrade size 4×7 → 4×11
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(holesSelect, '11');
+      holesSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(el.querySelector('.inspector-panel h3')?.textContent).toContain('4×11');
+
+    // Confirm zero nested interactive buttons
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

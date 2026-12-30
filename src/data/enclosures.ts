@@ -326,7 +326,11 @@ function guessBaseUnitPriceRub(item: BomItem): number {
   if (cat.includes('узип')) return 5200;
   if (cat.includes('контактор')) return 2200;
   if (cat.includes('умное')) return 3800;
-  if (cat.includes('кросс')) return 1100;
+  if (cat.includes('кросс')) {
+    if (spec.includes('×15')) return 1950;
+    if (spec.includes('×11')) return 1500;
+    return 1100;
+  }
   if (cat.includes('клемм')) return 900;
   if (cat.includes('корпус')) {
     const m = spec.match(/(\d+)\s*мод/);
@@ -339,7 +343,7 @@ function guessBaseUnitPriceRub(item: BomItem): number {
   }
   if (cat.includes('провод')) return 145; // per meter
   if (cat.includes('наконечник')) return 6; // per ferrule
-  if (cat.includes('шины')) return 1100;
+  if (cat.includes('шины')) return spec.includes('в кросс-модуле 4×n') ? 750 : 1100;
   return 600;
 }
 

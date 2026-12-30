@@ -7,7 +7,11 @@ import type {
   WireEndpoint,
   WireStyle,
 } from '../types/electrical';
-import { getRecommendedInternalWireMm2, MAX_BREAKER_FOR_CABLE_CU } from './shieldEngine';
+import {
+  getNeutralCrossSlots,
+  getRecommendedInternalWireMm2,
+  MAX_BREAKER_FOR_CABLE_CU,
+} from './shieldEngine';
 
 export type TerminalRole = 'phase' | 'neutral' | 'pe' | 'coil_l' | 'coil_n' | 'dc_pos' | 'dc_neg';
 
@@ -121,7 +125,9 @@ export function getSystemBuses(shield: ShieldConfig): SystemBusDef[] {
   ];
 
   const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
+  const neutralCrossSlots = getNeutralCrossSlots(shield);
   for (const rcd of groupRcds) {
+    if (neutralCrossSlots.has(rcd.id)) continue;
     buses.push({
       id: rcdNBusId(rcd.id),
       label: `N · ${rcd.label.slice(0, 16)}`,
@@ -248,17 +254,31 @@ export function getModuleTerminals(mod: DinModule): TerminalDef[] {
         mk('L3_out', 'L3', 'bottom', 'phase'),
       ];
     }
-    case 'cross_module':
+    case 'cross_module': {
+      const holes = mod.crossHoles ?? 7;
+      if (mod.crossMode === 'neutrals') {
+        return [
+          mk('N1_in', 'N1', 'top', 'neutral', holes),
+          mk('N2_in', 'N2', 'top', 'neutral', holes),
+          mk('N3_in', 'N3', 'top', 'neutral', holes),
+          mk('N4_in', 'N4', 'top', 'neutral', holes),
+          mk('N1_out', 'N1', 'bottom', 'neutral', holes),
+          mk('N2_out', 'N2', 'bottom', 'neutral', holes),
+          mk('N3_out', 'N3', 'bottom', 'neutral', holes),
+          mk('N4_out', 'N4', 'bottom', 'neutral', holes),
+        ];
+      }
       return [
-        mk('L1_in', 'L1', 'top', 'phase', 4),
-        mk('L2_in', 'L2', 'top', 'phase', 4),
-        mk('L3_in', 'L3', 'top', 'phase', 4),
-        mk('N_in', 'N', 'top', 'neutral', 4),
-        mk('L1_out', 'L1', 'bottom', 'phase', 7),
-        mk('L2_out', 'L2', 'bottom', 'phase', 7),
-        mk('L3_out', 'L3', 'bottom', 'phase', 7),
-        mk('N_out', 'N', 'bottom', 'neutral', 7),
+        mk('L1_in', 'L1', 'top', 'phase', holes),
+        mk('L2_in', 'L2', 'top', 'phase', holes),
+        mk('L3_in', 'L3', 'top', 'phase', holes),
+        mk('N_in', 'N', 'top', 'neutral', holes),
+        mk('L1_out', 'L1', 'bottom', 'phase', holes),
+        mk('L2_out', 'L2', 'bottom', 'phase', holes),
+        mk('L3_out', 'L3', 'bottom', 'phase', holes),
+        mk('N_out', 'N', 'bottom', 'neutral', holes),
       ];
+    }
     case 'contactor': {
       if (mod.poles <= 2) {
         return [
@@ -540,7 +560,9 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
   }
 
   // Auxiliary neutral bus for voltage relays, priority relays, and CT meters (avoids overcrowding incomer switch N_out)
-  const crossMod = shield.modules.find((m) => m.kind === 'cross_module');
+  const crossMod = shield.modules.find(
+    (m) => m.kind === 'cross_module' && m.crossMode !== 'neutrals',
+  );
   let auxN: WireEndpoint = srcN;
   if (crossMod) {
     add(srcN, { nodeId: crossMod.id, terminalId: 'N_in' }, 'N', mainWire);
@@ -641,10 +663,17 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
   // 4. Group RCDs (< 100 mA) and their children
   const groupRcds = shield.modules.filter((m) => m.kind === 'rcd' && (m.rcdLeakageMa ?? 30) < 100);
   const groupRcdIds = new Set(groupRcds.map((r) => r.id));
+  const neutralCrossSlots = getNeutralCrossSlots(shield);
 
   for (const rcd of groupRcds) {
     const isPre = Boolean(rcd.isNonDisconnectable);
-    const nBus: WireEndpoint = { nodeId: rcdNBusId(rcd.id), terminalId: 'N' };
+    const slot = neutralCrossSlots.get(rcd.id);
+    const nBusIn: WireEndpoint = slot
+      ? { nodeId: slot.crossModId, terminalId: slot.inTermId }
+      : { nodeId: rcdNBusId(rcd.id), terminalId: 'N' };
+    const nBusOut: WireEndpoint = slot
+      ? { nodeId: slot.crossModId, terminalId: slot.outTermId }
+      : { nodeId: rcdNBusId(rcd.id), terminalId: 'N' };
     if (rcd.poles >= 3) {
       for (const p of activePhases) {
         feedPhase({ nodeId: rcd.id, terminalId: `${p}_in` }, p, isPre, mainWire, false);
@@ -654,7 +683,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
       feedPhase({ nodeId: rcd.id, terminalId: 'L_in' }, p, isPre, mainWire, !isPre);
     }
     add(preContactorN, { nodeId: rcd.id, terminalId: 'N_in' }, 'N', mainWire);
-    add({ nodeId: rcd.id, terminalId: 'N_out' }, nBus, 'N', mainWire);
+    add({ nodeId: rcd.id, terminalId: 'N_out' }, nBusIn, 'N', mainWire);
 
     const children = shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === rcd.id);
     if (rcd.poles <= 2) {
@@ -668,7 +697,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
         add(prevTerm, childPhaseTerm, p, mainWire, idx > 0 ? 'comb' : 'wire');
         prevTerm = childPhaseTerm;
         if (child.poles === 2) {
-          add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+          add(nBusOut, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
         }
       });
     } else {
@@ -686,7 +715,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
             prevByPhase[p] = { ep: target, started: true };
           }
           if (child.poles === 4) {
-            add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+            add(nBusOut, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
           }
         } else {
           const p: PhaseKey = shield.phases === 3 && (child.phase === 'L2' || child.phase === 'L3') ? child.phase : 'L1';
@@ -694,7 +723,7 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
           add(prevByPhase[p].ep, target, p, mainWire, prevByPhase[p].started ? 'comb' : 'wire');
           prevByPhase[p] = { ep: target, started: true };
           if (child.poles === 2) {
-            add(nBus, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
+            add(nBusOut, { nodeId: child.id, terminalId: 'N_in' }, 'N', mainWire);
           }
         }
       }
@@ -762,6 +791,8 @@ export function generateAutoWiring(shield: ShieldConfig): ShieldWire[] {
     if (!brk) return preContactorN;
     if (brk.kind === 'rcbo') return { nodeId: brk.id, terminalId: 'N_out' };
     if (brk.parentRcdId && groupRcdIds.has(brk.parentRcdId)) {
+      const slot = neutralCrossSlots.get(brk.parentRcdId);
+      if (slot) return { nodeId: slot.crossModId, terminalId: slot.outTermId };
       return { nodeId: rcdNBusId(brk.parentRcdId), terminalId: 'N' };
     }
     return preContactorN;
@@ -1025,10 +1056,17 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
           break;
         }
         case 'cross_module': {
-          linkBi('L1_in', 'L1_out');
-          linkBi('L2_in', 'L2_out');
-          linkBi('L3_in', 'L3_out');
-          linkBi('N_in', 'N_out');
+          if (mod.crossMode === 'neutrals') {
+            linkBi('N1_in', 'N1_out');
+            linkBi('N2_in', 'N2_out');
+            linkBi('N3_in', 'N3_out');
+            linkBi('N4_in', 'N4_out');
+          } else {
+            linkBi('L1_in', 'L1_out');
+            linkBi('L2_in', 'L2_out');
+            linkBi('L3_in', 'L3_out');
+            linkBi('N_in', 'N_out');
+          }
           break;
         }
         case 'terminals': {
@@ -1361,20 +1399,25 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
 
     // 12. Unpowered module
     if (mod.kind !== 'terminals') {
+      const isNeutralCross = mod.kind === 'cross_module' && mod.crossMode === 'neutrals';
       const isDcMcb = mod.kind === 'mcb' && (mod.supplyVoltage === 12 || mod.supplyVoltage === 24);
-      const hasInput = isDcMcb
-        ? getState(mod.id, 'L_in').dcPos
-        : terms
-            .filter((t) => t.role === 'phase' && t.side === 'top')
-            .some((t) => getState(mod.id, t.id).phases.size > 0);
+      const hasInput = isNeutralCross
+        ? terms.some((t) => getState(mod.id, t.id).neutrals.size > 0)
+        : isDcMcb
+          ? getState(mod.id, 'L_in').dcPos
+          : terms
+              .filter((t) => t.role === 'phase' && t.side === 'top')
+              .some((t) => getState(mod.id, t.id).phases.size > 0);
       if (!hasInput) {
         pushFinding({
           id: `wire-unpowered-${mod.id}`,
           severity: 'warning',
           title: `Модуль «${mod.label}» не получает питание на входе`,
-          detail: isDcMcb
-            ? 'Подключите вход DC-линии к выходу «+» блока питания 12/24 В.'
-            : 'Подведите фазу от ввода, кросс-модуля или вышестоящего УЗО.',
+          detail: isNeutralCross
+            ? 'Подведите синий провод N с нижней клеммы группового УЗО к одной из шин N1–N4.'
+            : isDcMcb
+              ? 'Подключите вход DC-линии к выходу «+» блока питания 12/24 В.'
+              : 'Подведите фазу от ввода, кросс-модуля или вышестоящего УЗО.',
           nodeIds: [mod.id],
         });
       }
@@ -1416,7 +1459,10 @@ export function validateWiring(shield: ShieldConfig): WiringAnalysis {
     if (ep.nodeId === SYS_INCOMER) return true;
     const mod = modMap.get(ep.nodeId);
     if (!mod) return false;
-    return ['load_switch', 'ats', 'cross_module', 'rcd'].includes(mod.kind) && ep.terminalId !== 'N_out';
+    if (mod.kind === 'cross_module') {
+      return mod.crossMode === 'neutrals' ? !ep.terminalId.endsWith('_out') : ep.terminalId !== 'N_out';
+    }
+    return ['load_switch', 'ats', 'rcd'].includes(mod.kind) && ep.terminalId !== 'N_out';
   };
 
   for (const w of wires) {
@@ -1731,10 +1777,17 @@ export function simulateLiveWiring(
             break;
           }
           case 'cross_module': {
-            linkBi('L1_in', 'L1_out');
-            linkBi('L2_in', 'L2_out');
-            linkBi('L3_in', 'L3_out');
-            linkBi('N_in', 'N_out');
+            if (mod.crossMode === 'neutrals') {
+              linkBi('N1_in', 'N1_out');
+              linkBi('N2_in', 'N2_out');
+              linkBi('N3_in', 'N3_out');
+              linkBi('N4_in', 'N4_out');
+            } else {
+              linkBi('L1_in', 'L1_out');
+              linkBi('L2_in', 'L2_out');
+              linkBi('L3_in', 'L3_out');
+              linkBi('N_in', 'N_out');
+            }
             break;
           }
           case 'terminals': {
@@ -2139,7 +2192,10 @@ export function simulateLiveWiring(
     let voltageDisplay = '0V';
     let reason: string | undefined;
 
-    if (mod.kind === 'cross_module' || mod.kind === 'terminals') {
+    if (mod.kind === 'cross_module' && mod.crossMode === 'neutrals') {
+      status = hasNeutral ? 'powered' : 'passive';
+      voltageDisplay = '4×N';
+    } else if (mod.kind === 'cross_module' || mod.kind === 'terminals') {
       status = hasPhase ? 'powered' : 'passive';
       voltageDisplay = hasPhase ? (livePhases.length > 1 ? '400V' : `${phaseVoltages[livePhases[0] ?? 'L1']}V`) : '0V';
     } else if (trippedShortIds.has(mod.id)) {
