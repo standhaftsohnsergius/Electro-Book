@@ -466,4 +466,65 @@ describe('UI component & accessibility checks', () => {
       root.unmount();
     });
   });
+
+  it('renders physically separated isolated N-busbars, selects PE/N/incomer with PUE descriptions, jumps to parent RCD, and has zero nested buttons', () => {
+    const { root, container: el } = mount(<ShieldBuilder />);
+
+    // 1. Default 3-phase preset renders N0 + 4 isolated RCD N-busbar cells separated by insulator divider
+    expect(el.querySelectorAll('.busbar-n-cell').length).toBe(5);
+    expect(el.querySelector('.busbar-n-divider')).not.toBeNull();
+
+    // 2. Selecting PE busbar displays its PUE description in inspector
+    const peBtn = el.querySelector('.busbar-pe .busbar-select-btn') as HTMLButtonElement;
+    expect(peBtn).not.toBeNull();
+    act(() => {
+      peBtn.click();
+    });
+    expect(el.querySelector('.bus-inspector-card h3')?.textContent).toContain('Шина PE');
+    expect(el.querySelector('.bus-inspector-card')?.textContent).toContain('ПУЭ');
+
+    // 3. Selecting isolated RCD N2 busbar displays isolation warning, protected lines, and RCD jump button
+    const n2Btn = Array.from(el.querySelectorAll('.busbar-n-cell .busbar-select-btn')).find((b) =>
+      b.getAttribute('aria-label')?.includes('N2'),
+    ) as HTMLButtonElement;
+    expect(n2Btn).toBeDefined();
+    act(() => {
+      n2Btn.click();
+    });
+    const inspectorText = el.querySelector('.bus-inspector-card')?.textContent ?? '';
+    expect(inspectorText).toContain('Шина N2');
+    expect(inspectorText).toContain('изолирован');
+    expect(inspectorText).toContain('ПУЭ п. 7.1.73');
+    expect(inspectorText).toContain('Линии под этой шиной');
+
+    // Jump to parent RCD selects that RCD module in the inspector
+    const jumpBtn = Array.from(el.querySelectorAll('.bus-inspector-card button')).find((b) =>
+      b.textContent?.includes('Перейти к УЗО'),
+    ) as HTMLButtonElement;
+    expect(jumpBtn).toBeDefined();
+    act(() => {
+      jumpBtn.click();
+    });
+    expect(el.querySelector('.bus-inspector-card')).toBeNull();
+    expect(el.querySelector('.inspector-panel h3')?.textContent).toContain('УЗО');
+
+    // 4. Enable wiring mode and verify incomer busbar is selectable with its description
+    const wiringToggle = el.querySelector('[data-testid="toggle-rail-wiring"]') as HTMLButtonElement;
+    act(() => {
+      wiringToggle.click();
+    });
+    const incBtn = el.querySelector('.busbar-incomer .busbar-select-btn') as HTMLButtonElement;
+    expect(incBtn).not.toBeNull();
+    act(() => {
+      incBtn.click();
+    });
+    expect(el.querySelector('.bus-inspector-card h3')?.textContent).toContain('Вводная линия');
+
+    // Zero nested interactive buttons anywhere
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

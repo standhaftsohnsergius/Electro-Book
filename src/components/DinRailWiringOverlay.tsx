@@ -262,7 +262,9 @@ export function DinRailWiringOverlay({
         const railIdx = Number(pin.dataset.railIdx ?? -1);
         let yEdge: number;
         if (railIdx === -1) {
-          yEdge = r.bottom - stageRect.top + el.scrollTop;
+          const busEl = (pin.closest('.busbar-n-cell') ?? pin.closest('.busbar-strip')) as HTMLElement | null;
+          const busRect = busEl?.getBoundingClientRect();
+          yEdge = (busRect ? busRect.bottom : r.bottom) - stageRect.top + el.scrollTop;
         } else {
           const modEl = pin.closest('.din-module') as HTMLElement | null;
           const modRect = modEl?.getBoundingClientRect();

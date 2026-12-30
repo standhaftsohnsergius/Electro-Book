@@ -412,6 +412,21 @@ export function ShieldBuilder() {
     [shield.modules, selectedId],
   );
 
+  const neutralBuses = useMemo(
+    () => systemBuses.filter((b) => b.kind === 'n_main' || b.kind === 'n_rcd'),
+    [systemBuses],
+  );
+
+  const selectedBus = useMemo(
+    () => systemBuses.find((b) => b.id === selectedId) ?? null,
+    [systemBuses, selectedId],
+  );
+
+  const selectBus = (busId: string) => {
+    setSelectedId(busId);
+    setInspectorTab('module');
+  };
+
   const rcdList = useMemo(
     () => shield.modules.filter((m) => m.kind === 'rcd'),
     [shield.modules],
@@ -1133,7 +1148,7 @@ export function ShieldBuilder() {
           liveSim={liveSim}
           onSelectChallenge={(ch) => handleOpenChallenge(ch)}
           onFocusNode={(nodeId) => {
-            if (!nodeId.startsWith('sys:')) setSelectedId(nodeId);
+            setSelectedId(nodeId);
             setRailWiringOpen(true);
             setHoveredModuleId(nodeId);
             window.setTimeout(() => setHoveredModuleId((prev) => (prev === nodeId ? null : prev)), 2500);
@@ -1416,14 +1431,32 @@ export function ShieldBuilder() {
 
               <div className="enclosure-stage-scroll">
                 <div ref={railStageRef} className={`enclosure-stage ${showRailWires ? 'has-wires' : ''}`}>
-                  {/* Classic Realistic PE & N Busbars (with recessed screw pins when wiring mode is ON) */}
+                  {/* Classic Realistic PE & Physically Separated Isolated N Busbars */}
                   <div className="enclosure-busbars" data-bus-band="1">
                     {showRailWires && (() => {
                       const incomerBus = systemBuses.find((b) => b.id === SYS_INCOMER);
                       if (!incomerBus) return null;
+                      const isIncSel = selectedId === SYS_INCOMER;
+                      const isIncErr =
+                        wiringAnalysis.errorNodeIds.has(SYS_INCOMER) || highlightNodeIds.has(SYS_INCOMER);
                       return (
-                        <div className="busbar-strip busbar-incomer" data-occluder-box="1">
-                          <span>Ввод</span>
+                        <div
+                          className={`busbar-strip busbar-incomer ${isIncSel ? 'selected' : ''} ${isIncErr ? 'has-error' : ''}`}
+                          data-occluder-box="1"
+                          onMouseEnter={() => setHoveredModuleId(SYS_INCOMER)}
+                          onMouseLeave={() => setHoveredModuleId((prev) => (prev === SYS_INCOMER ? null : prev))}
+                        >
+                          <button
+                            type="button"
+                            className="busbar-select-btn"
+                            aria-label={`Выбрать ${incomerBus.label}`}
+                            aria-pressed={isIncSel}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectBus(SYS_INCOMER);
+                            }}
+                          />
+                          <span className="busbar-caption">Ввод</span>
                           <div className="busbar-screw-group">
                             {incomerBus.terminals.map((t) => {
                               const tKey = `${SYS_INCOMER}::${t.id}`;
@@ -1443,6 +1476,7 @@ export function ShieldBuilder() {
                                   title={`${incomerBus.label} · ${t.label}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    setSelectedId(SYS_INCOMER);
                                     handleRailTerminalTap(SYS_INCOMER, t.id);
                                   }}
                                 >
@@ -1456,11 +1490,23 @@ export function ShieldBuilder() {
                     })()}
 
                     <div
-                      className="busbar-strip busbar-pe"
+                      className={`busbar-strip busbar-pe ${selectedId === SYS_PE ? 'selected' : ''} ${wiringAnalysis.errorNodeIds.has(SYS_PE) || highlightNodeIds.has(SYS_PE) ? 'has-error' : ''}`}
                       data-occluder-box="1"
                       title={`Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
+                      onMouseEnter={() => setHoveredModuleId(SYS_PE)}
+                      onMouseLeave={() => setHoveredModuleId((prev) => (prev === SYS_PE ? null : prev))}
                     >
-                      <span>
+                      <button
+                        type="button"
+                        className="busbar-select-btn"
+                        aria-label="Выбрать шину PE (ГЗШ)"
+                        aria-pressed={selectedId === SYS_PE}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectBus(SYS_PE);
+                        }}
+                      />
+                      <span className="busbar-caption">
                         {showRailWires
                           ? `Шина PE · ${shield.earthing}`
                           : `Шина PE (${shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'изолированный контур TT'})`}
@@ -1476,55 +1522,102 @@ export function ShieldBuilder() {
                           title="Шина PE (ГЗШ) · PE"
                           onClick={(e) => {
                             e.stopPropagation();
+                            setSelectedId(SYS_PE);
                             handleRailTerminalTap(SYS_PE, 'PE');
                           }}
                         >
                           PE ⏚
                         </button>
                       ) : (
-                        <span>⏚</span>
+                        <span className="busbar-caption">⏚</span>
                       )}
                     </div>
 
-                    <div className="busbar-strip busbar-n" data-occluder-box="1">
-                      <span>
-                        {showRailWires
-                          ? 'Шины N:'
-                          : `Шины N: 1 вводная + ${rcdList.length} изолир. под УЗО`}
-                      </span>
-                      {showRailWires ? (
-                        <div className="busbar-screw-group">
-                          {systemBuses
-                            .filter((b) => b.kind === 'n_main' || b.kind === 'n_rcd')
-                            .map((bus, bIdx) => {
-                              const tKey = `${bus.id}::N`;
-                              const shortLabel = bus.id === SYS_N_MAIN ? 'N0' : `N${bIdx}`;
-                              const isPending =
-                                railPendingFrom?.nodeId === bus.id && railPendingFrom.terminalId === 'N';
-                              const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
-                              return (
+                    <div className="busbar-strip busbar-n">
+                      <button
+                        type="button"
+                        className="busbar-n-header-btn"
+                        title="Каждая шина N установлена на отдельном изоляторе — нажмите для пояснения"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectBus(SYS_N_MAIN);
+                        }}
+                      >
+                        Шины N (изол.):
+                      </button>
+                      <div className="busbar-n-cells">
+                        {neutralBuses.map((bus, bIdx) => {
+                          const tKey = `${bus.id}::N`;
+                          const shortLabel = bus.id === SYS_N_MAIN ? 'N0' : `N${bIdx}`;
+                          const parentRcd = bus.rcdId ? rcdList.find((r) => r.id === bus.rcdId) : undefined;
+                          const isPending =
+                            railPendingFrom?.nodeId === bus.id && railPendingFrom.terminalId === 'N';
+                          const isConn = (wiringAnalysis.terminalWireCounts.get(tKey) ?? 0) > 0;
+                          const isBusSel = selectedId === bus.id;
+                          const isBusErr =
+                            wiringAnalysis.errorNodeIds.has(bus.id) || highlightNodeIds.has(bus.id);
+
+                          return (
+                            <div
+                              key={bus.id}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                            >
+                              {bIdx === 1 && (
+                                <span
+                                  className="busbar-n-divider"
+                                  aria-hidden="true"
+                                  title="Изолирующий барьер между вводным нулём N0 и нулями после УЗО"
+                                />
+                              )}
+                              <div
+                                className={`busbar-n-cell ${bus.kind === 'n_main' ? 'is-main' : 'is-rcd'} ${isBusSel ? 'selected' : ''} ${isBusErr ? 'has-error' : ''}`}
+                                data-occluder-box="1"
+                                title={
+                                  bus.kind === 'n_main'
+                                    ? 'N0 — Главная шина N (до УЗО), на отдельном изоляторе'
+                                    : `${shortLabel} — Изолированная шина N после «${parentRcd?.label ?? bus.label}»`
+                                }
+                                onMouseEnter={() => setHoveredModuleId(bus.id)}
+                                onMouseLeave={() =>
+                                  setHoveredModuleId((prev) => (prev === bus.id ? null : prev))
+                                }
+                              >
                                 <button
-                                  key={bus.id}
                                   type="button"
-                                  className={`busbar-screw-pin is-role-neutral ${isConn ? 'is-connected' : ''} ${isPending ? 'is-pending' : ''}`}
-                                  data-term-key={tKey}
-                                  data-term-side="bottom"
-                                  data-rail-idx="-1"
-                                  aria-label={`Клемма N на ${bus.label}`}
-                                  title={`${bus.label} (${shortLabel})`}
+                                  className="busbar-select-btn"
+                                  aria-label={
+                                    bus.kind === 'n_main'
+                                      ? 'Выбрать главную шину N0 (до УЗО)'
+                                      : `Выбрать изолированную шину ${shortLabel} (${parentRcd?.label ?? bus.label})`
+                                  }
+                                  aria-pressed={isBusSel}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleRailTerminalTap(bus.id, 'N');
+                                    selectBus(bus.id);
                                   }}
-                                >
-                                  {shortLabel}
-                                </button>
-                              );
-                            })}
-                        </div>
-                      ) : (
-                        <span>N</span>
-                      )}
+                                />
+                                <span className="busbar-n-code">{shortLabel}</span>
+                                {showRailWires && (
+                                  <button
+                                    type="button"
+                                    className={`busbar-screw-pin busbar-n-screw is-role-neutral ${isConn ? 'is-connected' : ''} ${isPending ? 'is-pending' : ''}`}
+                                    data-term-key={tKey}
+                                    data-term-side="bottom"
+                                    data-rail-idx="-1"
+                                    aria-label={`Клемма N на ${bus.label} (${shortLabel})`}
+                                    title={`Подключить провод к ${shortLabel} (${bus.label})`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedId(bus.id);
+                                      handleRailTerminalTap(bus.id, 'N');
+                                    }}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
@@ -1947,6 +2040,36 @@ export function ShieldBuilder() {
                   </div>
                 </div>
               )}
+              {!selectedModule && selectedBus && (
+                <div className="mobile-selected-bar">
+                  <div className="mobile-selected-info">
+                    <span className="mobile-selected-kicker">Выбрана шина</span>
+                    <strong>{selectedBus.label}</strong>
+                    <span className="mono" style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>
+                      {selectedBus.kind === 'n_rcd'
+                        ? 'Изолированная шина N после УЗО'
+                        : selectedBus.kind === 'n_main'
+                          ? 'Главная шина N (до УЗО)'
+                          : selectedBus.kind === 'pe'
+                            ? `Шина PE · ${shield.earthing}`
+                            : `Ввод · ${shield.phases === 3 ? '3Ф' : '1Ф'}`}
+                    </span>
+                  </div>
+                  <div className="mobile-selected-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        if (typeof inspectorRef.current?.scrollIntoView === 'function') {
+                          inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                    >
+                      Подробнее ↓
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -2051,7 +2174,7 @@ export function ShieldBuilder() {
                   className={`pill-btn ${inspectorTab === 'module' ? 'active' : ''}`}
                   onClick={() => setInspectorTab('module')}
                 >
-                  Аппарат
+                  {selectedBus ? 'Шина' : 'Аппарат'}
                 </button>
                 <button
                   type="button"
@@ -2673,11 +2796,276 @@ export function ShieldBuilder() {
                   </div>
                 )}
               </div>
-            ) : (
+            ) : selectedBus ? (() => {
+              const isNeutral = selectedBus.kind === 'n_main' || selectedBus.kind === 'n_rcd';
+              const nBusIdx = neutralBuses.findIndex((b) => b.id === selectedBus.id);
+              const nShort = selectedBus.kind === 'n_main' ? 'N0' : `N${Math.max(1, nBusIdx)}`;
+              const parentRcd = selectedBus.rcdId
+                ? rcdList.find((r) => r.id === selectedBus.rcdId)
+                : undefined;
+              const childLines = parentRcd
+                ? shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === parentRcd.id)
+                : [];
+              const busWires = wiresList.filter(
+                (w) => w.from.nodeId === selectedBus.id || w.to.nodeId === selectedBus.id,
+              );
+
+              const badgeText =
+                selectedBus.kind === 'incomer'
+                  ? 'Ввод сети'
+                  : selectedBus.kind === 'pe'
+                    ? 'Заземление · PE'
+                    : selectedBus.kind === 'n_main'
+                      ? 'Изолированная шина N0'
+                      : `Изолированная шина ${nShort}`;
+
+              const titleText =
+                selectedBus.kind === 'incomer'
+                  ? `Вводная линия (${shield.phases === 3 ? '3Ф 400/230В' : '1Ф 230В'} · ${shield.earthing})`
+                  : selectedBus.kind === 'pe'
+                    ? 'Шина PE (главная заземляющая шина)'
+                    : selectedBus.kind === 'n_main'
+                      ? 'Шина N0 — Главная (до УЗО)'
+                      : `Шина ${nShort} — УЗО «${parentRcd?.label ?? selectedBus.label}»`;
+
+              const summaryText =
+                selectedBus.kind === 'incomer'
+                  ? `Точка входа питающего кабеля со щита учёта/ВРУ (${shield.phases === 3 ? 'фазы L1, L2, L3' : 'фаза L1'} и ${shield.earthing === 'TN-C-S' ? 'совмещённый PEN-проводник' : 'рабочий ноль N'}).`
+                  : selectedBus.kind === 'pe'
+                    ? shield.earthing === 'TN-C-S'
+                      ? 'В системе TN-C-S здесь (до вводного рубильника ВН/АВ) выполняется разделение PEN на защитный PE и рабочий N (ПУЭ п. 1.7.135). Все жёлто-зелёные жилы PE отходят только отсюда.'
+                      : 'В системе TT эта шина подключена только к собственному контуру заземления у дома и гальванически не связана с рабочим нулём сети (ПУЭ п. 1.7.59).'
+                    : selectedBus.kind === 'n_main'
+                      ? 'Главная (вводная) нулевая шина на отдельном пластиковом изоляторе. Используется только ДО групповых УЗО — для питания входов самих УЗО, дифавтоматов, реле напряжения и цепей без группового УЗО.'
+                      : `Отдельная изолированная нулевая шина конкретно для УЗО «${parentRcd?.label ?? selectedBus.label}». Через неё возвращается рабочий ток ТОЛЬКО тех линий, которые подключены к этому УЗО.`;
+
+              const wiringTipText =
+                selectedBus.kind === 'incomer'
+                  ? shield.earthing === 'TN-C-S'
+                    ? 'В TN-C-S проводник PEN заводится СНАЧАЛА на шину PE (ГЗШ), и уже от неё перемычкой идёт на главную шину N0 (ПУЭ п. 1.7.131, 1.7.145).'
+                    : 'В TT рабочий ноль N с ввода идёт на вводной рубильник/АВ (с разрывом нуля: 4P для 3Ф, 2P для 1Ф), а затем на шину N0. Соединять N и PE в щите TT запрещено!'
+                  : selectedBus.kind === 'pe'
+                    ? 'Защитный проводник PE нельзя рвать никакими автоматами, рубильниками или УЗО (ПУЭ п. 1.7.145). Все жилы PE розеток, света и корпусов собираются на эту шину.'
+                    : selectedBus.kind === 'n_main'
+                      ? 'Никогда не сажайте на N0 нули розеток и света, которые питаются через групповые УЗО — при первом же включении нагрузки УЗО выбьет (ПУЭ п. 7.1.73)!'
+                      : `Подведите сюда синий провод N с НИЖНЕЙ клеммы УЗО «${parentRcd?.label ?? selectedBus.label}» и нули всех однополюсных автоматов (1P) под этим УЗО. С N0 и шинами других УЗО не соединять (ПУЭ п. 7.1.73)!`;
+
+              return (
+                <div className="card bus-inspector-card">
+                  <div className="card-header" style={{ marginBottom: 10 }}>
+                    <div>
+                      <span className="badge badge-steel" style={{ marginBottom: 4 }}>
+                        {badgeText}
+                      </span>
+                      <h3 className="card-title" style={{ fontSize: '0.98rem' }}>
+                        {titleText}
+                      </h3>
+                    </div>
+                  </div>
+
+                  <div className="inspector-role-box">
+                    <p>
+                      <strong>Что это:</strong> {summaryText}
+                    </p>
+                    <p style={{ marginTop: 4 }}>
+                      <strong>Как подключать:</strong> {wiringTipText}
+                    </p>
+                    <div className="inspector-live-strip mono">
+                      {selectedBus.kind === 'incomer' && (
+                        <>
+                          <span>Вводной АВ: <strong>{shield.incomerCurve}{shield.incomerRating}</strong></span>
+                          <span>Нагрузка: <strong>{analysis.totalDemandKw} кВт</strong> · ПуГВ <strong>{analysis.recommendedInternalWireMm2} мм²</strong></span>
+                        </>
+                      )}
+                      {selectedBus.kind === 'pe' && (
+                        <>
+                          <span>Схема: <strong>{shield.earthing}</strong> · {shield.earthing === 'TN-C-S' ? 'деление PEN до ВН' : 'свой контур, связь с N запрещена'}</span>
+                          <span>Сечение перемычки: <strong>ПуГВ {analysis.recommendedInternalWireMm2} мм²</strong></span>
+                        </>
+                      )}
+                      {selectedBus.kind === 'n_main' && (
+                        <span>Изолированных шин N в щите: <strong>{neutralBuses.length} шт.</strong> (N0 + {Math.max(0, neutralBuses.length - 1)} под УЗО)</span>
+                      )}
+                      {selectedBus.kind === 'n_rcd' && parentRcd && (
+                        <span>
+                          УЗО: <strong>{parentRcd.ratedCurrent} А · {parentRcd.rcdLeakageMa ?? 30} мА · тип {parentRcd.rcdType ?? 'A'}</strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {isNeutral && (
+                    <div className="callout warn" style={{ marginBottom: 12, padding: '9px 11px', fontSize: '0.78rem', lineHeight: 1.45 }}>
+                      <AlertTriangle size={15} className="callout-icon" />
+                      <div>
+                        <strong>Почему шины нарисованы раздельно:</strong> синие блоки{' '}
+                        <span className="mono">
+                          N0{neutralBuses.length > 1 ? ` | N1–N${neutralBuses.length - 1}` : ''}
+                        </span>{' '}
+                        — это <strong>разные изолированные шинки</strong>, закреплённые на общем пластиковом
+                        держателе. Между собой они электрически <strong>НЕ соединены</strong>!
+                        <br />
+                        Если объединить нули до и после УЗО (или от двух разных УЗО), дифзащита будет ложно
+                        срабатывать при любой нагрузке (<strong>ПУЭ п. 7.1.73</strong>).
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedBus.kind === 'n_rcd' && parentRcd && (
+                    <div style={{ marginBottom: 12 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ width: '100%', justifyContent: 'center', marginBottom: 8 }}
+                        onClick={() => setSelectedId(parentRcd.id)}
+                      >
+                        Перейти к УЗО «{parentRcd.label}»
+                      </button>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 5 }}>
+                        Линии под этой шиной ({childLines.length} шт.)
+                      </div>
+                      {childLines.length > 0 ? (
+                        <div className="bus-line-chips">
+                          {childLines.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className="bus-line-chip"
+                              onClick={() => setSelectedId(m.id)}
+                            >
+                              <span className="mono" style={{ fontWeight: 700 }}>{formatModuleCode(m)}</span> · {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--ink-muted)' }}>
+                          К этому УЗО пока не привязаны автоматы.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isNeutral && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 5 }}>
+                        Все изолированные шины нуля ({neutralBuses.length})
+                      </div>
+                      <div className="bus-map-list">
+                        {neutralBuses.map((bus, idx) => {
+                          const code = bus.id === SYS_N_MAIN ? 'N0' : `N${idx}`;
+                          const rcd = bus.rcdId ? rcdList.find((r) => r.id === bus.rcdId) : undefined;
+                          const desc =
+                            bus.kind === 'n_main'
+                              ? 'Главная (до УЗО)'
+                              : rcd?.label ?? bus.label;
+                          const active = bus.id === selectedBus.id;
+                          return (
+                            <button
+                              key={bus.id}
+                              type="button"
+                              className={`bus-map-btn ${active ? 'active' : ''}`}
+                              onClick={() => selectBus(bus.id)}
+                            >
+                              <span>
+                                <strong className="mono">{code}</strong> · {desc}
+                              </span>
+                              <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+                                {bus.kind === 'n_main' ? 'ввод' : `${shield.modules.filter((m) => m.kind === 'mcb' && m.parentRcdId === bus.rcdId).length} авт.`}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Per-busbar terminals & connected wires */}
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border-strong)' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--copper)', textTransform: 'uppercase', marginBottom: 6 }}>
+                      Клеммы и провода шины
+                    </div>
+                    <div className="inspector-term-grid">
+                      {selectedBus.terminals.map((t) => {
+                        const tKey = `${selectedBus.id}::${t.id}`;
+                        const isPending =
+                          railPendingFrom?.nodeId === selectedBus.id && railPendingFrom.terminalId === t.id;
+                        const cnt = wiringAnalysis.terminalWireCounts.get(tKey) ?? 0;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className={`btn btn-sm inspector-term-btn ${isPending ? 'btn-primary' : ''}`}
+                            onClick={() => {
+                              setRailWiringOpen(true);
+                              handleRailTerminalTap(selectedBus.id, t.id);
+                            }}
+                          >
+                            <span className="mono">{t.label}</span>
+                            <span style={{ fontSize: '0.66rem', opacity: 0.75 }}>
+                              ↓{cnt > 0 ? ` · ${cnt}` : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {busWires.length === 0 ? (
+                      <div style={{ fontSize: '0.74rem', color: 'var(--ink-muted)', marginTop: 6 }}>
+                        К этой шине пока нет проводов. Нажмите клемму выше или «Авторазводка по схеме».
+                      </div>
+                    ) : (
+                      <div className="wiring-list" style={{ marginTop: 8, maxHeight: 170 }}>
+                        {busWires.map((w) => {
+                          const isErr = wiringAnalysis.errorWireIds.has(w.id) || liveSim.faultWireIds.has(w.id);
+                          const isSel = w.id === selectedWireId;
+                          const otherEp = w.from.nodeId === selectedBus.id ? w.to : w.from;
+                          const ownEp = w.from.nodeId === selectedBus.id ? w.from : w.to;
+                          return (
+                            <div
+                              key={w.id}
+                              className={`wiring-list-row ${isSel ? 'is-selected' : ''} ${isErr ? 'is-error' : ''}`}
+                            >
+                              <button
+                                type="button"
+                                className="wiring-list-pick"
+                                onClick={() => {
+                                  setRailWiringOpen(true);
+                                  setSelectedWireId(w.id);
+                                }}
+                              >
+                                <span
+                                  className="wiring-color-dot"
+                                  style={{ background: isErr ? '#dc2626' : getConductorColor(w.conductor) }}
+                                />
+                                <span className="wiring-list-text">
+                                  <strong>{w.conductor}</strong> · {w.sectionMm2} мм²
+                                  <br />
+                                  <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+                                    {ownEp.terminalId} ↔ {getNodeDisplayLabel(shield, otherEp.nodeId).slice(0, 14)}:{otherEp.terminalId}
+                                  </span>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                aria-label="Удалить провод"
+                                onClick={() => deleteWireById(w.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })() : (
               <div className="card">
                 <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-                  Нажмите на любой модуль на DIN-рейке, чтобы изменить его параметры, привязать к УЗО или посмотреть
-                  рекомендуемых производителей.
+                  Нажмите на любой модуль на DIN-рейке или шину сверху, чтобы посмотреть описание, изменить параметры
+                  или привязать линии к УЗО.
                 </p>
               </div>
             ))}

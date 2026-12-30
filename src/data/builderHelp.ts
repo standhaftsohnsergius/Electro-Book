@@ -100,6 +100,7 @@ export const COMPACT_LEGEND_GROUPS: LegendGroup[] = [
       { code: '1P–4P', meaning: 'число полюсов аппарата' },
       { code: 'L1 / L2 / L3', meaning: 'фазы (коричн. / чёрн. / сер.)' },
       { code: 'N', meaning: 'рабочий ноль (синий)' },
+      { code: 'N0 / N1–N4', meaning: 'отдельные изолир. шины нуля: до УЗО (N0) и под каждое УЗО' },
       { code: 'PE', meaning: 'защитное заземление' },
       { code: 'PEN', meaning: 'совмещённый ноль + земля' },
       { code: 'TN-C-S / TT', meaning: 'система заземления' },
