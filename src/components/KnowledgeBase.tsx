@@ -32,6 +32,7 @@ import {
   SourcesChapter,
 } from './KbExtraChapters';
 import { EarthingGuideSection } from './EarthingGuideSection';
+import { SpdGuideSection } from './SpdGuideSection';
 
 interface KnowledgeBaseProps {
   onOpenBuilder: () => void;
@@ -404,43 +405,41 @@ export function KnowledgeBase({ onOpenBuilder, onOpenCalculators }: KnowledgeBas
               </div>
 
               <div className="card">
-                <h3 className="card-title" style={{ marginBottom: 10 }}>
+                <h3 className="card-title" style={{ marginBottom: 8 }}>
                   <Zap size={18} color="var(--warn)" />
-                  УЗИП / ОПН (ограничители импульсных перенапряжений): важные правила
+                  УЗИП / ОПН: защита от молнии и импульсных перенапряжений
                 </h3>
-                <div className="callout warn" style={{ marginBottom: 12 }}>
-                  <AlertTriangle size={18} className="callout-icon" />
-                  <div>
-                    <strong>Важно о пожаробезопасности УЗИП на столбе!</strong> УЗИП (например, варисторные ОПН класса C / II)
-                    при мощном грозовом импульсе или длительном перенапряжении (обрыв нуля) может пробиться накоротко и загореться.
-                    Просто поставить одиночный ОПН в пластиковый или домашний щит без защиты и заземления — <strong>опасно</strong>!
-                  </div>
-                </div>
-                <ul style={{ paddingLeft: 20, display: 'grid', gap: 7, fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-                  <li>
-                    <strong>Каскадирование классов:</strong> при воздушном вводе (СИП/ВЛ) на вводе ставят <strong>Класс I+II</strong> (разрядник + варистор),
-                    а не только класс II (C). Между ступенями нужна дистанция кабеля ≥10 м (или дроссель).
-                  </li>
-                  <li>
-                    <strong>Обязательная защита от КЗ:</strong> перед УЗИП ставят плавкие предохранители gG (по паспорту УЗИП, обычно 63–125 А) —
-                    модульный автомат при импульсе тока молнии может свариться.
-                  </li>
-                  <li>
-                    <strong>Схема подключения по системе заземления (ГОСТ Р 50571.5.53-2013 разд. 534):</strong> для{' '}
-                    <strong>TN-C-S / TN-S</strong> применяют схему <strong>4+0</strong> (3Ф) / <strong>2+0</strong> (1Ф) (либо 3+1 / 1+1), а для{' '}
-                    <strong>TT</strong> — строго схему <strong>3+1</strong> (3Ф) / <strong>1+1</strong> (через разрядник между N и PE),
-                    чтобы ток утечки при старении варистора не попал на ваш локальный контур PE.
-                  </li>
-                  <li>
-                    <strong>Короткие проводники и контур:</strong> длина подключений УЗИП к фазам и шине PE должна быть минимальной (суммарно ≤0,5 м),
-                    сечение к PE — не менее 16 мм² Cu (для класса I+II) или ≥ 6 мм² Cu (только класс II), и обязателен качественный контур заземления.
-                  </li>
-                  <li>
-                    <strong>Контроль состояния:</strong> периодически проверяйте индикаторные окошки картриджей (зелёный — исправен, красный — заменить).
-                  </li>
-                </ul>
+                <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)', marginBottom: 12 }}>
+                  Для <strong>TN-C-S / TN-S</strong> применяют схему <code>4+0</code> (3Ф) / <code>2+0</code> (1Ф) или <code>3+1</code>, а для{' '}
+                  <strong>TT</strong> — <strong>строго <code>3+1</code> / <code>1+1</code></strong> с разрядником <code>N → PE</code>.
+                  В старой квартире без PE УЗИП ставить нельзя.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setActiveChapter('spd');
+                    if (typeof contentRef.current?.scrollIntoView === 'function') {
+                      contentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                  }}
+                >
+                  <Zap size={16} />
+                  Открыть полный раздел «УЗИП / Грозозащита» со схемами →
+                </button>
               </div>
             </>
+          )}
+
+          {effectiveChapter === 'spd' && (
+            <SpdGuideSection
+              onOpenEarthing={() => {
+                setActiveChapter('earthing');
+                if (typeof contentRef.current?.scrollIntoView === 'function') {
+                  contentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }}
+            />
           )}
 
           {effectiveChapter === 'cables' && (

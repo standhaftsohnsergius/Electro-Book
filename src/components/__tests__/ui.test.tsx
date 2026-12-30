@@ -216,6 +216,105 @@ describe('UI component & accessibility checks', () => {
     expect(el.querySelectorAll('.earthing-target-card').length).toBe(5);
     expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
 
+    // Cross-link from earthing jumps straight into the new УЗИП / Грозозащита chapter
+    const openSpdBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Открыть полный раздел «УЗИП / Грозозащита»'),
+    ) as HTMLButtonElement | undefined;
+    expect(openSpdBtn).toBeDefined();
+    act(() => {
+      openSpdBtn!.click();
+    });
+    expect(el.textContent).toContain('ГОСТ IEC 61643-11-2013');
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('renders dedicated SPD (УЗИП/ОПН) chapter, matches typo search "изип", and switches all 4 scenarios and 4 SVG diagrams', () => {
+    const { root, container: el } = mount(
+      <KnowledgeBase onOpenBuilder={() => undefined} onOpenCalculators={() => undefined} />,
+    );
+
+    // Typo-tolerant search: "изип" should match the УЗИП / Грозозащита chapter
+    const searchInput = el.querySelector('input[type="search"]') as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(searchInput, 'изип');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const matchedNav = Array.from(el.querySelectorAll('.kb-nav-item')).find((b) =>
+      b.textContent?.includes('УЗИП / Грозозащита'),
+    ) as HTMLButtonElement | undefined;
+    expect(matchedNav).toBeDefined();
+
+    // Clear search and click chapter explicitly
+    act(() => {
+      nativeSetter.call(searchInput, '');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const spdNav = Array.from(el.querySelectorAll('.kb-nav-item')).find((b) =>
+      b.textContent?.includes('УЗИП / Грозозащита'),
+    ) as HTMLButtonElement;
+    act(() => {
+      spdNav.click();
+    });
+
+    // Verify all 4 scenario tabs
+    const scenarios: [string, string][] = [
+      ['Дом: СИП / ВЛ (TN-C-S)', 'Обязательно T1+T2'],
+      ['Дача / старая ВЛ (TT)', 'СТРОГО схема 3+1'],
+      ['Дом: кабель под землёй', 'Обычно хватает T2'],
+      ['Квартира (новостройка vs старый фонд)', 'УЗИП ЗАПРЕЩЁН'],
+    ];
+    for (const [label, expected] of scenarios) {
+      const btn = Array.from(el.querySelectorAll('button[role="tab"]')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement | undefined;
+      expect(btn, `Missing SPD scenario tab ${label}`).toBeDefined();
+      act(() => {
+        btn!.click();
+      });
+      expect(btn!.getAttribute('aria-selected')).toBe('true');
+      expect(el.textContent).toContain(expected);
+    }
+
+    // Verify all 4 visual atlas SVG tabs and GOST markers
+    const atlasTabs: [string, string][] = [
+      ['1. Каскад T1 → T2 → T3', '10/350 мкс'],
+      ['2. Схемы 4+0 vs 3+1 (TT)', '3+1'],
+      ['3. Предохранители gG: приоритет', 'gG'],
+      ['4. Правило ≤0,5 м (V-схема)', '0,5 м'],
+    ];
+    for (const [label, expected] of atlasTabs) {
+      const btn = Array.from(el.querySelectorAll('button[role="tab"]')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement | undefined;
+      expect(btn, `Missing SPD atlas tab ${label}`).toBeDefined();
+      act(() => {
+        btn!.click();
+      });
+      expect(btn!.getAttribute('aria-selected')).toBe('true');
+      expect(el.textContent).toContain(expected);
+      expect(el.querySelector('svg[role="img"]')).not.toBeNull();
+    }
+
+    // Key normative references & zero nested buttons
+    expect(el.textContent).toContain('ГОСТ IEC 61643-11-2013');
+    expect(el.textContent).toContain('ГОСТ Р 50571.4.44-2019');
+    expect(el.querySelectorAll('button button, [role="button"] button, button [role="button"]').length).toBe(0);
+
+    // Cross-link back to earthing works
+    const backBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Вернуться к разделу «Заземление'),
+    ) as HTMLButtonElement | undefined;
+    expect(backBtn).toBeDefined();
+    act(() => {
+      backBtn!.click();
+    });
+    expect(el.textContent).toContain('перемычка N → PE');
+
     act(() => {
       root.unmount();
     });
